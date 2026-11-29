@@ -1,9 +1,11 @@
 package ollama
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -132,23 +134,26 @@ func TestMapMessagesAddsFollowupsAndBootstrapForImagesAndSystemOnlyRequests(t *t
 	})
 
 	t.Run("tool image", func(t *testing.T) {
-		messages, err := mapMessages([]conversation.Message{{
-			Role: conversation.ToolRole,
-			Parts: []conversation.Part{
-				conversation.ToolResult("call-1", "captured screenshot", false),
-				conversation.Image(ref, ""),
+		messages, err := mapMessages([]conversation.Message{
+			conversation.AssistantMessage(conversation.ToolCall("call-1", "load_image", "{}")),
+			{
+				Role: conversation.ToolRole,
+				Parts: []conversation.Part{
+					conversation.ToolResult("call-1", "captured screenshot", false),
+					conversation.Image(ref, ""),
+				},
 			},
-		}}, store)
+		}, store)
 		if err != nil {
 			t.Fatalf("mapMessages() error = %v", err)
 		}
-		if len(messages) != 2 {
-			t.Fatalf("messages len = %d, want 2", len(messages))
+		if len(messages) != 3 {
+			t.Fatalf("messages len = %d, want 3", len(messages))
 		}
-		if messages[1].Role != "user" ||
-			!strings.Contains(messages[1].Content, toolImageFollowupText) ||
-			len(messages[1].Images) != 1 {
-			t.Fatalf("followup message = %#v", messages[1])
+		if messages[2].Role != "user" ||
+			!strings.Contains(messages[2].Content, toolImageFollowupText) ||
+			len(messages[2].Images) != 1 {
+			t.Fatalf("followup message = %#v", messages[2])
 		}
 	})
 
@@ -167,6 +172,141 @@ func TestMapMessagesAddsFollowupsAndBootstrapForImagesAndSystemOnlyRequests(t *t
 			t.Fatalf("bootstrap message = %#v", messages[2])
 		}
 	})
+}
+
+func TestOllamaChatKeepsImageToolResultsContiguous(t *testing.T) {
+	for _, imageCount := range []int{2, 8} {
+		t.Run(fmt.Sprintf("%d image tools", imageCount), func(t *testing.T) {
+			requests := make(chan ollamaapi.ChatRequest, 1)
+			server := httptest.NewServer(
+				http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var req ollamaapi.ChatRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Error(err)
+						http.Error(w, "invalid chat request", http.StatusBadRequest)
+						return
+					}
+					requests <- req
+					w.Header().Set("Content-Type", "application/x-ndjson")
+					_, _ = fmt.Fprintln(
+						w,
+						`{"message":{"role":"assistant","content":"done"},"done":true}`,
+					)
+				}),
+			)
+			defer server.Close()
+			client, err := NewClient(server.URL, "", nil, server.Client().Transport, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			calls := make([]conversation.Part, 0, imageCount+1)
+			results := make([]conversation.Message, 0, imageCount+1)
+			wantImages := make([]ollamaapi.ImageData, 0, imageCount)
+			for index := range imageCount {
+				id := fmt.Sprintf("call-%d", index+1)
+				rawImage := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', byte(index)}
+				url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(rawImage)
+				calls = append(calls, conversation.ToolCall(id, "load_image", "{}"))
+				results = append(results, conversation.Message{
+					Role: conversation.ToolRole,
+					Parts: []conversation.Part{
+						conversation.ToolResult(id, "loaded", false),
+						conversation.Image("", url),
+					},
+				})
+				wantImages = append(wantImages, rawImage)
+			}
+			calls = append(calls, conversation.ToolCall("notes", "read_file", "{}"))
+			results = append(results, conversation.ToolResultMessage("notes", "text result", false))
+			transcript := append([]conversation.Message{
+				conversation.UserMessage("Describe the images and read the notes"),
+				conversation.AssistantMessage(calls...),
+			}, results...)
+			if _, err := client.Complete(t.Context(), "mistral-large-4", transcript, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			got := (<-requests).Messages
+			const assistantIndex = 2 // The adapter prepends a system message.
+			if len(got) != assistantIndex+len(calls)+2 {
+				t.Fatalf("sent %d messages; want %d", len(got), assistantIndex+len(calls)+2)
+			}
+			assistant := got[assistantIndex]
+			if assistant.Role != "assistant" || len(assistant.ToolCalls) != len(calls) {
+				t.Fatalf("assistant message = %#v", assistant)
+			}
+			for index, call := range calls {
+				result := got[assistantIndex+index+1]
+				if assistant.ToolCalls[index].ID != call.ID || result.Role != "tool" ||
+					result.ToolCallID != call.ID || result.ToolName != call.Name ||
+					result.Content != results[index].Parts[0].Content {
+					t.Fatalf("tool result %d = %#v; want result for %#v", index, result, call)
+				}
+			}
+			followup := got[len(got)-1]
+			if followup.Role != "user" || followup.Content != toolImageFollowupText ||
+				!reflect.DeepEqual(followup.Images, wantImages) {
+				t.Fatalf(
+					"image follow-up = %#v; want the %d images in call order",
+					followup,
+					imageCount,
+				)
+			}
+		})
+	}
+}
+
+func TestMapMessagesDefersAssistantImagesPastToolResults(t *testing.T) {
+	store, ref, rawImage := mustStoreTestImage(t)
+	messages, err := mapMessages([]conversation.Message{
+		conversation.UserMessage("Read the file."),
+		conversation.AssistantMessage(conversation.ToolCall("call-1", "read_file", "{}")),
+		conversation.AssistantMessage(conversation.Image(ref, "")),
+		conversation.ToolResultMessage("call-1", "file contents", false),
+		conversation.UserMessage("Thanks."),
+	}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 5 || messages[1].Role != "assistant" || messages[2].Role != "tool" ||
+		messages[2].ToolCallID != "call-1" || messages[3].Role != "user" ||
+		messages[3].Content != assistantImageFollowupText || len(messages[3].Images) != 1 ||
+		!bytes.Equal(messages[3].Images[0], rawImage) || messages[4].Content != "Thanks." {
+		t.Fatalf("replayed messages = %#v", messages)
+	}
+}
+
+func TestMapMessagesSkipsOrphanedToolResults(t *testing.T) {
+	store, ref, rawImage := mustStoreTestImage(t)
+	messages, err := mapMessages([]conversation.Message{
+		conversation.UserMessage("Read the file."),
+		conversation.AssistantMessage(conversation.ToolCall("call-1", "read_file", "{}")),
+		conversation.ToolResultMessage("call-1", "file contents", false),
+		conversation.AssistantMessage(conversation.Image(ref, "")),
+		{
+			Role: conversation.ToolRole,
+			Parts: []conversation.Part{
+				conversation.ToolResult("call-1", "stale result", false),
+				conversation.ToolResult("unknown", "unknown result", false),
+				conversation.Image(ref, ""),
+			},
+		},
+	}, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 5 || messages[2].Role != "tool" ||
+		messages[2].Content != "file contents" {
+		t.Fatalf("replayed messages = %#v", messages)
+	}
+	for index, caption := range []string{assistantImageFollowupText, toolImageFollowupText} {
+		followup := messages[index+3]
+		if followup.Role != "user" || followup.Content != caption || len(followup.Images) != 1 ||
+			!bytes.Equal(followup.Images[0], rawImage) {
+			t.Fatalf("preserved image follow-up = %#v", followup)
+		}
+	}
 }
 
 func TestMapMessagesPrependsTemporalMetadataTag(t *testing.T) {
