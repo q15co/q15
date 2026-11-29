@@ -29,6 +29,10 @@ const (
 	maxOutput          = 200000
 	defaultListLimit   = 100
 	maxListLimit       = 500
+
+	// Delegated sessions can outlive their spawning turn, so a silent provider
+	// must not leave them running indefinitely (#417).
+	defaultModelIdleTimeout = 5 * time.Minute
 )
 
 // Finished-session retention bounds. Retention is count-based rather than
@@ -311,6 +315,7 @@ func (m *Manager) Start(req StartRequest) (*Session, error) {
 	registry := agent.FilterToolRegistry(m.tools, allowedTools)
 	engine := agent.NewEngine(client, registry, []string{modelCfg.Ref})
 	engine.SetMaxTurns(req.MaxTurns)
+	engine.SetModelIdleTimeout(defaultModelIdleTimeout)
 	msg := strings.TrimSpace(req.Task)
 	if strings.TrimSpace(req.ExtraContext) != "" {
 		msg += "\n\nContext:\n" + strings.TrimSpace(req.ExtraContext)
