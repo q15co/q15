@@ -39,8 +39,10 @@ assert_impact '{"agent":true,"exec":true,"proxy":true,"web":false,"ui":false}' \
 	'systems/agent/main.go' \
 	'systems/exec/main.go' \
 	'systems/proxy/main.go'
-assert_impact '{"agent":false,"exec":false,"proxy":false,"web":true,"ui":false}' \
+assert_impact '{"agent":false,"exec":false,"proxy":false,"web":true,"ui":true}' \
 	'systems/web/internal/server/socket.go'
+assert_impact '{"agent":false,"exec":false,"proxy":false,"web":true,"ui":false}' \
+	'systems/web/internal/auth/store.go'
 assert_impact '{"agent":false,"exec":false,"proxy":false,"web":false,"ui":false}' \
 	'README.md' \
 	'deploy/compose/README.md'
