@@ -140,7 +140,7 @@ func (f *fakeWatchStream) Recv() (*execpb.WatchSessionResponse, error) {
 func TestExecDefinitionPackagesAreOptional(t *testing.T) {
 	t.Parallel()
 
-	def := NewExec(nil).Definition()
+	def := NewExec(nil, RuntimeInfo{}).Definition()
 	required, ok := def.Parameters["required"].([]string)
 	if !ok {
 		t.Fatalf("required schema field = %#v, want []string", def.Parameters["required"])
@@ -200,7 +200,7 @@ func TestExecDefinitionRendersSortedUniqueFloorCommands(t *testing.T) {
 		"jq",
 		"awk",
 	}
-	definition := NewExec(nil, floorCommands...).Definition()
+	definition := NewExec(nil, RuntimeInfo{FloorCommands: floorCommands}).Definition()
 	var presentParagraphs []string
 	for _, line := range definition.PromptGuidance {
 		if strings.HasPrefix(line, "Base commands present") {
@@ -215,7 +215,6 @@ func TestExecDefinitionRendersSortedUniqueFloorCommands(t *testing.T) {
 	guidance := strings.Join(definition.PromptGuidance, "\n")
 	for _, want := range []string{
 		"Commands deliberately absent from the base floor: `python3`, `make`, `gcc`, `go`.",
-		"Anything not listed as present must be named in `packages`.",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Errorf("exec guidance missing %q:\n%s", want, guidance)
@@ -226,7 +225,7 @@ func TestExecDefinitionRendersSortedUniqueFloorCommands(t *testing.T) {
 func TestExecDefinitionFiltersAbsencesAgainstReportedFloor(t *testing.T) {
 	t.Parallel()
 
-	definition := NewExec(nil, "python3", "gcc").Definition()
+	definition := NewExec(nil, RuntimeInfo{FloorCommands: []string{"python3", "gcc"}}).Definition()
 	for _, line := range definition.PromptGuidance {
 		if !strings.HasPrefix(line, "Commands deliberately absent") {
 			continue
@@ -267,7 +266,7 @@ func TestExecRunFormatsStdoutStderrAndExitCode(t *testing.T) {
 				},
 			},
 		},
-	})
+	}, RuntimeInfo{})
 
 	out, err := tool.Run(
 		context.Background(),
@@ -293,7 +292,7 @@ func TestExecRunAllowsOmittedPackages(t *testing.T) {
 	t.Parallel()
 
 	client := &fakeExecClient{}
-	out, err := NewExec(client).Run(context.Background(), `{"command":"echo ok"}`)
+	out, err := NewExec(client, RuntimeInfo{}).Run(context.Background(), `{"command":"echo ok"}`)
 	if err != nil {
 		t.Fatalf("Run() error = %v, want omitted packages accepted", err)
 	}
@@ -309,7 +308,10 @@ func TestExecRunAllowsEmptyPackages(t *testing.T) {
 	t.Parallel()
 
 	client := &fakeExecClient{}
-	out, err := NewExec(client).Run(context.Background(), `{"command":"echo ok","packages":[]}`)
+	out, err := NewExec(
+		client,
+		RuntimeInfo{},
+	).Run(context.Background(), `{"command":"echo ok","packages":[]}`)
 	if err != nil {
 		t.Fatalf("Run() error = %v, want empty packages accepted", err)
 	}
@@ -325,7 +327,7 @@ func TestExecRunTrimsAndDropsEmptyPackages(t *testing.T) {
 	t.Parallel()
 
 	client := &fakeExecClient{}
-	_, err := NewExec(client).Run(
+	_, err := NewExec(client, RuntimeInfo{}).Run(
 		context.Background(),
 		`{"command":"git status","packages":[" nixpkgs#git "," ",""]}`,
 	)
@@ -358,7 +360,7 @@ func TestExecRunReturnsOutputOnNonZeroExit(t *testing.T) {
 				ExitCode:    1,
 			},
 		},
-	})
+	}, RuntimeInfo{})
 
 	out, err := tool.Run(
 		context.Background(),
@@ -390,7 +392,7 @@ func TestExecRunTerminatesOnContextCancellation(t *testing.T) {
 	tool := NewExec(&cancelAwareExecClient{
 		delegate: client,
 		stream:   stream,
-	})
+	}, RuntimeInfo{})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -486,7 +488,7 @@ func TestExecRunCancellationUsesBackgroundTerminate(t *testing.T) {
 		stream: &fakeWatchStream{
 			blockUntil: true,
 		},
-	})
+	}, RuntimeInfo{})
 
 	_, _ = tool.Run(ctx, `{"command":"sleep 10","packages":["nixpkgs#bash"]}`)
 	if !client.terminateCalled {
@@ -512,7 +514,7 @@ func TestExecRunReturnsSessionHandleAfterWaitTimeout(t *testing.T) {
 		watchRecvErr: context.DeadlineExceeded,
 	}
 
-	out, err := NewExec(client).Run(
+	out, err := NewExec(client, RuntimeInfo{}).Run(
 		context.Background(),
 		`{"command":" sleep 60 ","packages":[" nixpkgs#bash "],"wait_seconds":1,"keep_stdin_open":true}`,
 	)
@@ -560,7 +562,7 @@ func TestExecRunWaitZeroReturnsImmediately(t *testing.T) {
 		getResp:   &execpb.GetSessionResponse{Session: session},
 	}
 
-	out, err := NewExec(client).Run(
+	out, err := NewExec(client, RuntimeInfo{}).Run(
 		context.Background(),
 		`{"command":"sleep 60","packages":["nixpkgs#bash"],"wait_seconds":0}`,
 	)

@@ -23,7 +23,7 @@ func TestExecFloorCommandsReachToolGuidance(t *testing.T) {
 		t.Fatalf("resolveRuntimeEnvironment() error = %v", err)
 	}
 
-	toolList, err := buildToolList(toolDeps{execFloorCommands: runtimeInfo.ExecFloorCommands})
+	toolList, err := buildToolList(toolDeps{execRuntime: runtimeInfo.Exec})
 	if err != nil {
 		t.Fatalf("buildToolList() error = %v", err)
 	}

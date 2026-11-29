@@ -16,6 +16,8 @@ This directory contains the checked-in Compose-facing config, policy, and secret
   DateVer for updates and rollbacks.
 - [compose.yaml](../../compose.yaml) in the repo root builds the local-development stack under
   Podman and uses a named `q15_workspace` volume for `/workspace`.
+- [exec-gpu.compose.yaml](exec-gpu.compose.yaml) opts `q15-exec` into NVIDIA GPU access on a CDI
+  host.
 - [agent-config.yaml](agent-config.yaml) selects the local TEI embeddings backend (the `q15-tei`
   service present in both Compose stacks); see the migration runbook below.
 - [agent-config.discovery.example.yaml](agent-config.discovery.example.yaml),
@@ -175,6 +177,76 @@ Notes:
 - The hosted alternative stays two lines away: set `provider: gemini` with `gemini_api_key_env`,
   model `gemini-embedding-2`, dimensions 768, and wire the `gemini_api_key` secret back into the
   Compose file (see [secrets/gemini_api_key.example](secrets)).
+
+## NVIDIA GPU access for exec sessions
+
+`q15-exec` has GPU access only when its container requests a device. Configure the NVIDIA driver and
+[NVIDIA CDI on the host](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html)
+first. On NixOS, generate the [exec-specific CDI device](#nixos-cdi-setup) below before enabling the
+overlay or Quadlet drop-in.
+
+For local Podman development, append the overlay to the list of Compose files you already use.
+
+```bash
+make compose-up COMPOSE_FILE='compose.yaml -f deploy/compose/exec-gpu.compose.yaml'
+```
+
+For image-first deployment with a CDI-enabled Docker Engine, append
+`-f deploy/compose/exec-gpu.compose.yaml` after the image-first file in the deployment command
+above. The overlay requests all NVIDIA devices. To select a single GPU, use its qualified CDI name
+in `Q15_EXEC_GPU_DEVICE`.
+
+For a rootless Podman Quadlet stack, add `q15-exec.container.d/10-gpu.conf` in the Quadlet search
+path. If your exec Quadlet has a different name, use that filename followed by `.d`.
+
+```ini
+[Container]
+AddDevice=nvidia.com/gpu=all
+```
+
+Run `systemctl --user daemon-reload` and restart the generated exec service to apply the drop-in.
+Restart the agent so it refreshes the executor capabilities it reads at startup.
+
+CDI puts the host's `nvidia-smi` on the exec container's PATH at startup. Run `nvidia-smi -L` in an
+exec session with `packages` omitted to check device access. `GetRuntimeInfo` reports an inventory
+at startup with CPU count and model, system RAM, visible cgroup v2 limits, and each detected NVIDIA
+GPU's model and total VRAM. The `exec` tool description includes those capacities. Use `nvidia-smi`
+during a session to check current GPU memory usage.
+
+Use a CUDA-enabled application build that supports your driver and card. The RTX 2060 and 2060 SUPER
+are Turing GPUs with [CUDA compute capability 7.5](https://developer.nvidia.com/cuda/gpus). For
+Blender, use a build with Cycles CUDA support and select CUDA as the render device. GPU workloads in
+exec sessions share VRAM and compute time with services such as TEI.
+
+### NixOS CDI setup
+
+Enable `hardware.nvidia-container-toolkit.enable` and keep
+`hardware.nvidia-container-toolkit.mount-nvidia-executables` enabled. The stock spec bind-mounts
+host glibc under `/nix/store`. If an exec session needs to install that same glibc store path, the
+mount blocks Nix from completing the install. The helper below creates a separate CDI device for
+exec with read-only driver mounts outside the writable Nix store. The original CDI device remains
+available to other containers such as TEI.
+
+Run the helper on the GPU host with `jq` and `readelf` (from binutils) on its PATH.
+
+```bash
+bash scripts/nixos-exec-gpu-cdi.sh "$HOME/.config/q15/cdi"
+```
+
+Register that absolute path in Podman's `cdi_spec_dirs`, keeping the existing directories. For
+rootless Podman, a file such as `~/.config/containers/containers.conf.d/90-q15-cdi.conf` can contain
+the following, with your home directory substituted.
+
+```toml
+[engine]
+cdi_spec_dirs = ["/etc/cdi", "/var/run/cdi", "/home/USER/.config/q15/cdi"]
+```
+
+Use `Q15_EXEC_GPU_DEVICE=q15.co/nvidia-gpu=all` with the Compose overlay or
+`AddDevice=q15.co/nvidia-gpu=all` in the Quadlet drop-in. The device sets `LD_LIBRARY_PATH` to make
+the driver discoverable. If a workload sets its own library path, append to the inherited value.
+Regenerate the exec CDI spec after a host NVIDIA driver, toolkit, or glibc update, then recreate the
+exec container so it picks up the new mounts.
 
 ## Migrating from Gemini to TEI Qwen
 

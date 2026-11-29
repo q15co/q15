@@ -23,6 +23,23 @@ message RuntimeCapability {
   bool enabled = 2;
 }
 
+message RuntimeGPU {
+  string model = 1;
+  uint64 memory_bytes = 2;
+}
+
+// Capacities observed by the execution service at startup. Zero values indicate
+// unavailable measurements or, for limits, no finite limit observed.
+message RuntimeResources {
+  string architecture = 1;
+  string cpu_model = 2;
+  int64 logical_cpus = 3;
+  double cpu_quota_cores = 4;
+  uint64 memory_bytes = 5;
+  uint64 memory_limit_bytes = 6;
+  repeated RuntimeGPU gpus = 7;
+}
+
 message GetRuntimeInfoResponse {
   string service_version = 1;
   string executor_type = 2;
@@ -34,6 +51,7 @@ message GetRuntimeInfoResponse {
   string proxy_policy_revision = 8;
   string media_dir = 9;
   repeated string exec_floor_commands = 10;
+  RuntimeResources resources = 11;
 }
 
 enum SessionState {

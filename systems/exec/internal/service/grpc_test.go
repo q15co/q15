@@ -34,6 +34,12 @@ func TestGRPCServerRunsSessionsEndToEnd(t *testing.T) {
 		ProxyEnabled:        true,
 		ProxyPolicyRevision: "rev-123",
 		ExecFloorCommands:   []string{"sed", "awk", "rg", "jq"},
+		Resources: &execpb.RuntimeResources{
+			LogicalCpus: 12,
+			Gpus: []*execpb.RuntimeGPU{
+				{Model: "NVIDIA GeForce RTX 2060", MemoryBytes: 6 << 30},
+			},
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewGRPCServer() error = %v", err)
@@ -70,6 +76,19 @@ func TestGRPCServerRunsSessionsEndToEnd(t *testing.T) {
 	}
 	if !info.GetProxyEnabled() {
 		t.Fatalf("expected proxy_enabled=true")
+	}
+	if !slices.ContainsFunc(
+		info.GetCapabilities(),
+		func(capability *execpb.RuntimeCapability) bool {
+			return capability.GetName() == "gpu" && capability.GetEnabled()
+		},
+	) {
+		t.Fatal("expected an enabled gpu capability")
+	}
+	resources := info.GetResources()
+	if resources.GetLogicalCpus() != 12 || len(resources.GetGpus()) != 1 ||
+		resources.GetGpus()[0].GetMemoryBytes() != 6<<30 {
+		t.Fatalf("runtime resources = %v, want 12 logical CPUs and a 6 GiB GPU", resources)
 	}
 	if got := info.GetProxyPolicyRevision(); got != "rev-123" {
 		t.Fatalf("proxy policy revision = %q, want rev-123", got)
