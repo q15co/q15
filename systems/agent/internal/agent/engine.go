@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/q15co/q15/systems/agent/internal/conversation"
 	"github.com/q15co/q15/systems/agent/internal/modelselection"
@@ -26,11 +27,12 @@ func StaticModelRefSource(modelRefs []string) ModelRefSource {
 // Engine runs model/tool turns without assuming a user-facing chat turn or
 // transcript persistence strategy.
 type Engine struct {
-	modelClient    ModelClient
-	planner        modelselection.Planner
-	tools          ToolRegistry
-	modelRefSource ModelRefSource
-	maxTurns       int
+	modelClient      ModelClient
+	planner          modelselection.Planner
+	tools            ToolRegistry
+	modelRefSource   ModelRefSource
+	maxTurns         int
+	modelIdleTimeout time.Duration
 }
 
 // EngineRequest describes one engine execution.
@@ -114,6 +116,12 @@ func (e *Engine) SetMaxTurns(maxTurns int) {
 		return
 	}
 	e.maxTurns = maxTurns
+}
+
+// SetModelIdleTimeout bounds each model attempt's wait for text or reasoning.
+// A zero duration disables the timeout.
+func (e *Engine) SetModelIdleTimeout(timeout time.Duration) {
+	e.modelIdleTimeout = timeout
 }
 
 // Run executes one model/tool cycle over the provided initial messages.
@@ -544,14 +552,27 @@ func (e *Engine) completeModel(
 	tools []ToolDefinition,
 	turn int,
 	observer RunObserver,
-) (ModelClientResult, error) {
-	if observer == nil {
+) (result ModelClientResult, err error) {
+	var noteProgress func()
+	if e.modelIdleTimeout > 0 {
+		var finish func() error
+		ctx, noteProgress, finish = withModelIdleTimeout(ctx, modelRef, e.modelIdleTimeout)
+		defer func() {
+			if idleErr := finish(); idleErr != nil {
+				result, err = ModelClientResult{}, idleErr
+			}
+		}()
+	}
+	if observer == nil && noteProgress == nil {
 		return e.modelClient.Complete(ctx, modelRef, messages, tools)
 	}
 	onDelta := func(eventType RunEventType) func(string) {
 		return func(delta string) {
 			if delta == "" || ctx.Err() != nil {
 				return
+			}
+			if noteProgress != nil {
+				noteProgress()
 			}
 			emitRunEvent(ctx, observer, RunEvent{
 				Type:     eventType,

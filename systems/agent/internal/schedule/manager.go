@@ -20,7 +20,6 @@ import (
 const (
 	defaultMaxJobs               = 64
 	defaultMaxTurns              = 16
-	defaultRunTimeout            = 5 * time.Minute
 	defaultUnavailableRetryDelay = 5 * time.Minute
 	minUnavailableRetryDelay     = 30 * time.Second
 	maxUnavailableRetryDelay     = time.Hour
@@ -46,7 +45,6 @@ type Manager struct {
 
 	maxJobs               int
 	maxTurns              int
-	runTimeout            time.Duration
 	unavailableRetryDelay time.Duration
 	authorizeOwner        func(Owner) error
 	defaultModel          func() ModelTarget
@@ -75,9 +73,6 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 	}
 	if cfg.MaxTurns <= 0 {
 		cfg.MaxTurns = defaultMaxTurns
-	}
-	if cfg.RunTimeout <= 0 {
-		cfg.RunTimeout = defaultRunTimeout
 	}
 	if cfg.UnavailableRetryDelay == 0 {
 		cfg.UnavailableRetryDelay = defaultUnavailableRetryDelay
@@ -122,7 +117,6 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 		recorder:              cfg.DeliveryRecorder,
 		maxJobs:               cfg.MaxJobs,
 		maxTurns:              cfg.MaxTurns,
-		runTimeout:            cfg.RunTimeout,
 		unavailableRetryDelay: cfg.UnavailableRetryDelay,
 		authorizeOwner:        cfg.AuthorizeOwner,
 		defaultModel:          cfg.DefaultModel,
@@ -695,7 +689,7 @@ func (m *Manager) executeClaimed(
 		job.ContextProfile,
 		job.AllowedTools,
 	)
-	runCtx, cancel := context.WithTimeout(ctx, m.runTimeout)
+	runCtx, cancel := context.WithCancel(ctx)
 	result, runErr := m.executor.Execute(runCtx, request)
 	finishedAt := m.nowUTC()
 	cancel()
@@ -721,8 +715,6 @@ func (m *Manager) executeClaimed(
 		} else if errors.Is(runErr, ErrModelUnavailable) {
 			status = StatusModelUnavailable
 			modelUnavailable = true
-		} else if errors.Is(runErr, context.DeadlineExceeded) {
-			runErr = fmt.Errorf("scheduled run timed out after %s: %w", m.runTimeout, runErr)
 		}
 	}
 	record := RunRecord{

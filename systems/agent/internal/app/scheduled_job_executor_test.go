@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/q15co/q15/systems/agent/internal/agent"
@@ -15,6 +16,7 @@ import (
 
 type scheduledExecutorTestTool struct {
 	name string
+	run  func(context.Context) (string, error)
 }
 
 type scheduledExecutorTestModel struct {
@@ -82,8 +84,167 @@ func (t scheduledExecutorTestTool) Definition() agent.ToolDefinition {
 	return agent.ToolDefinition{Name: t.name}
 }
 
-func (scheduledExecutorTestTool) Run(context.Context, string) (string, error) {
+func (t scheduledExecutorTestTool) Run(ctx context.Context, _ string) (string, error) {
+	if t.run != nil {
+		return t.run(ctx)
+	}
 	return "ok", nil
+}
+
+type scheduledExecutorTestBinder struct{ agent.ModelClient }
+
+func (b scheduledExecutorTestBinder) BindProviderModel(string, string) (agent.ModelClient, error) {
+	return b.ModelClient, nil
+}
+
+type scheduledExecutorTestStream struct {
+	fakeModelClient
+	stream func(context.Context, []conversation.Message, func(string)) (agent.ModelClientResult, error)
+}
+
+func (c *scheduledExecutorTestStream) CompleteStream(
+	ctx context.Context,
+	_ string,
+	messages []conversation.Message,
+	_ []agent.ToolDefinition,
+	onDelta func(string),
+) (agent.ModelClientResult, error) {
+	return c.stream(ctx, messages, onDelta)
+}
+
+func TestScheduledJobExecutorSeparatesModelAndToolTimeouts(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		toolDelay  time.Duration
+		toolStalls bool
+		toolOutput string
+	}{
+		{name: "long tool wait", toolDelay: 5*time.Minute + time.Second, toolOutput: "ready"},
+		{
+			name: "stalled tool", toolStalls: true, toolDelay: 6 * time.Minute,
+			toolOutput: `tool error: scheduled tool "exec" timed out after 6m0s`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+				base, err := agent.NewToolRegistry(scheduledExecutorTestTool{
+					name: "exec",
+					run: func(ctx context.Context) (string, error) {
+						if tt.toolStalls {
+							<-ctx.Done()
+							return "", ctx.Err()
+						}
+						time.Sleep(tt.toolDelay)
+						return "ready", ctx.Err()
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				modelCalls := 0
+				client := &scheduledExecutorTestStream{stream: func(
+					ctx context.Context, messages []conversation.Message, onDelta func(string),
+				) (agent.ModelClientResult, error) {
+					modelCalls++
+					if modelCalls == 1 {
+						time.Sleep(30 * time.Second)
+						return agent.ModelClientResult{Messages: []conversation.Message{
+							conversation.AssistantMessage(
+								conversation.ToolCall("call-exec", "exec", "{}"),
+							),
+						}}, ctx.Err()
+					}
+					last := messages[len(messages)-1]
+					if last.Role != conversation.ToolRole || len(last.Parts) != 1 ||
+						!strings.Contains(last.Parts[0].Content, tt.toolOutput) {
+						t.Fatalf("model did not receive the expected tool result: %#v", last)
+					}
+					time.Sleep(59 * time.Second)
+					onDelta("done")
+					return agent.ModelClientResult{Messages: []conversation.Message{
+						conversation.AssistantMessage(conversation.Text("done", "")),
+					}}, ctx.Err()
+				}}
+				executor, err := newScheduledJobExecutor(
+					scheduledExecutorTestBinder{client}, base,
+					func([]agent.ToolDefinition) *agent.ContextBuilder {
+						return agent.NewContextBuilder("agent prompt", nil, 1)
+					},
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				result, err := executor.Execute(ctx, scheduledExecutorRunRequest(schedule.Job{
+					ContextProfile: schedule.ContextProfileMinimal,
+					Model:          schedule.ModelTarget{Provider: "provider", Ref: "model"},
+					Prompt:         "Run the tool and summarize the result.",
+					MaxTurns:       2,
+					AllowedTools:   []string{"exec"},
+				}))
+				if err != nil || modelCalls != 2 || result.Text != "done" {
+					t.Fatalf(
+						"Execute() = %#v, %v after %d model calls, want success in two",
+						result,
+						err,
+						modelCalls,
+					)
+				}
+				if got, want := time.Since(start), tt.toolDelay+89*time.Second; got != want {
+					t.Fatalf("elapsed = %s, want %s", got, want)
+				}
+			})
+		})
+	}
+}
+
+type waitingScheduledContextStore struct{}
+
+func (waitingScheduledContextStore) LoadRecentMessages(
+	ctx context.Context,
+	_ int,
+) ([]conversation.Message, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestScheduledJobExecutorBoundsContextPreparation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		defer cancel()
+		model := &scheduledExecutorTestModel{client: &fakeModelClient{}}
+		base, err := agent.NewToolRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		executor, err := newScheduledJobExecutor(
+			model, base,
+			func([]agent.ToolDefinition) *agent.ContextBuilder {
+				return agent.NewContextBuilder("agent prompt", waitingScheduledContextStore{}, 1)
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = executor.Execute(ctx, scheduledExecutorRunRequest(schedule.Job{
+			ContextProfile: schedule.ContextProfileAgent,
+			Model:          schedule.ModelTarget{Provider: "provider", Ref: "model"},
+			Prompt:         "Check the durable source.",
+			MaxTurns:       1,
+		}))
+		if !errors.Is(err, context.DeadlineExceeded) || len(model.client.calls) != 0 ||
+			time.Since(start) != 5*time.Minute {
+			t.Fatalf(
+				"Execute() error = %v after %s and %d model calls, want context timeout",
+				err,
+				time.Since(start),
+				len(model.client.calls),
+			)
+		}
+	})
 }
 
 func TestScheduledJobExecutorUsesPinnedModelAndRestrictedTools(t *testing.T) {

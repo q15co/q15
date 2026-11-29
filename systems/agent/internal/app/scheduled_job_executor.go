@@ -12,6 +12,13 @@ import (
 	"github.com/q15co/q15/systems/agent/internal/schedule"
 )
 
+const (
+	scheduledContextTimeout   = 5 * time.Minute
+	scheduledModelIdleTimeout = 60 * time.Second
+	// Allow exec's full 300s wait plus time for session setup.
+	scheduledToolTimeout = 6 * time.Minute
+)
+
 type scheduledJobExecutor struct {
 	modelClient            providerModelBinder
 	baseTools              agent.ToolRegistry
@@ -75,7 +82,24 @@ func (e *scheduledJobExecutor) Execute(
 
 	engine := agent.NewEngine(modelClient, tools, []string{model.Ref})
 	engine.SetMaxTurns(job.MaxTurns)
-	prepared, systemTextSource, err := e.buildContext(ctx, request, model, tools.Definitions())
+	engine.SetModelIdleTimeout(scheduledModelIdleTimeout)
+	prepareCtx, cancel := context.WithTimeout(ctx, scheduledContextTimeout)
+	prepared, systemTextSource, err := e.buildContext(
+		prepareCtx,
+		request,
+		model,
+		tools.Definitions(),
+	)
+	prepareErr := prepareCtx.Err()
+	cancel()
+	if prepareErr != nil {
+		return schedule.RunResult{
+			Model: model,
+		}, fmt.Errorf(
+			"prepare scheduled context: %w",
+			prepareErr,
+		)
+	}
 	if err != nil {
 		return schedule.RunResult{Model: model}, err
 	}
@@ -208,5 +232,23 @@ func newScheduledToolRegistry(
 			return nil, fmt.Errorf("scheduled job allowed tool %q is not available", name)
 		}
 	}
-	return agent.FilterToolRegistry(baseTools, allowedTools), nil
+	return scheduledToolRegistry{agent.FilterToolRegistry(baseTools, allowedTools)}, nil
+}
+
+type scheduledToolRegistry struct{ agent.ToolRegistry }
+
+func (r scheduledToolRegistry) Run(
+	ctx context.Context,
+	call agent.ToolCall,
+) (agent.ToolResult, error) {
+	toolCtx, cancel := context.WithTimeout(ctx, scheduledToolTimeout)
+	defer cancel()
+	result, err := r.ToolRegistry.Run(toolCtx, call)
+	if ctx.Err() == nil && toolCtx.Err() == context.DeadlineExceeded {
+		return agent.ToolResult{}, fmt.Errorf(
+			"scheduled tool %q timed out after %s: %w",
+			call.Name, scheduledToolTimeout, context.DeadlineExceeded,
+		)
+	}
+	return result, err
 }
