@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/q15co/q15/systems/agent/internal/bus"
@@ -183,7 +184,6 @@ func managerConfigForTest(
 		DeliveryRecorder: &managerTestDeliveryRecorder{},
 		MaxJobs:          64,
 		MaxTurns:         16,
-		RunTimeout:       time.Second,
 		AuthorizeOwner: func(owner Owner) error {
 			if owner.UserID != "42" {
 				return fmt.Errorf("user %q is not allowed to manage scheduled jobs", owner.UserID)
@@ -923,44 +923,43 @@ func TestManagerNotificationUsesPostRunNextFire(t *testing.T) {
 	}
 }
 
-func TestManagerRunTimeoutPersistsFailureAndAdvancesRecurringJob(t *testing.T) {
-	job := persistedRecurring("job-timeout", testNow.Add(-time.Minute))
-	store := newManagerTestStore(job)
-	manager := newManagerForTest(t, store, managerTestExecutor{
-		execute: func(ctx context.Context, _ RunRequest) (RunResult, error) {
-			<-ctx.Done()
-			return RunResult{}, ctx.Err()
-		},
-	}, &managerTestPublisher{}, func(cfg *Config) {
-		cfg.RunTimeout = 20 * time.Millisecond
-	})
+func TestManagerPersistsModelIdleFailureAndRunsNextJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		job := persistedRecurring("job-timeout", testNow.Add(-2*time.Minute))
+		next := persistedOneShot("job-next", testNow.Add(-time.Minute), false)
+		store := newManagerTestStore(job, next)
+		idleErr := fmt.Errorf(
+			"model %q idle timeout after 1m0s: %w",
+			job.Model.Ref,
+			context.DeadlineExceeded,
+		)
+		manager := newManagerForTest(t, store, managerTestExecutor{
+			execute: func(ctx context.Context, request RunRequest) (RunResult, error) {
+				if _, ok := ctx.Deadline(); ok {
+					t.Error("scheduler added a whole-job deadline")
+				}
+				if request.Job.ID == job.ID {
+					return RunResult{}, idleErr
+				}
+				time.Sleep(6 * time.Minute)
+				return RunResult{Text: "done"}, ctx.Err()
+			},
+		}, &managerTestPublisher{})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- manager.Run(ctx) }()
-	waitForManagerTest(t, func() bool {
-		return len(store.runRecords()) == 1
+		runNextDue(t, manager)
+		runNextDue(t, manager)
+		records := store.runRecords()
+		if len(records) != 2 || records[0].JobID != job.ID || records[0].Status != StatusFailed ||
+			records[0].Error != idleErr.Error() || records[0].Model != job.Model ||
+			records[1].JobID != next.ID || records[1].Status != StatusSucceeded {
+			t.Fatalf("run records = %#v, want persisted model failure followed by success", records)
+		}
+		persisted, ok := store.job(job.ID)
+		if !ok || persisted.LastStatus != StatusFailed || persisted.ConsecutiveFailures != 1 ||
+			persisted.LastFailureAt.IsZero() || persisted.NextFire.IsZero() {
+			t.Fatalf("timeout job state = %#v, exists = %t", persisted, ok)
+		}
 	})
-	cancel()
-	if err := waitManagerDone(t, done); err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	record := store.runRecords()[0]
-	if record.Status != StatusFailed || !strings.Contains(record.Error, "timed out") {
-		t.Fatalf("timeout run record = %#v", record)
-	}
-	if record.Model != job.Model {
-		t.Fatalf("timeout run model = %#v, want %#v", record.Model, job.Model)
-	}
-	persisted, ok := store.job(job.ID)
-	if !ok {
-		t.Fatal("recurring timeout job was deleted")
-	}
-	if persisted.LastStatus != StatusFailed || persisted.ConsecutiveFailures != 1 ||
-		persisted.LastFailureAt.IsZero() || persisted.NextFire.IsZero() {
-		t.Fatalf("timeout job state = %#v", persisted)
-	}
 }
 
 func TestManagerRejectsExecutorModelFallback(t *testing.T) {

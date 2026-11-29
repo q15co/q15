@@ -318,7 +318,6 @@ type Config struct {
 
 	MaxJobs               int
 	MaxTurns              int
-	RunTimeout            time.Duration
 	UnavailableRetryDelay time.Duration
 	// AuthorizeOwner applies the caller's transport policy after owner
 	// validation. Nil adds no restriction; exact job ownership still applies.

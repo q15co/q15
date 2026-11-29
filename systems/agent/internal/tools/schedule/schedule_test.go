@@ -149,7 +149,6 @@ func newToolTestManagerWithStore(
 		DeliveryRecorder: toolTestDeliveryRecorder{},
 		MaxJobs:          16,
 		MaxTurns:         maxTurns,
-		RunTimeout:       time.Minute,
 		AuthorizeOwner: func(owner scheduled.Owner) error {
 			if owner.UserID != "42" {
 				return fmt.Errorf("user %q is not allowed to manage scheduled jobs", owner.UserID)

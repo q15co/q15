@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/q15co/q15/systems/agent/internal/conversation"
@@ -39,6 +41,107 @@ func (c *reasoningStreamingTestClient) CompleteStreamWithReasoning(
 	onReasoning func(string),
 ) (ModelClientResult, error) {
 	return c.streamReasoning(ctx, model, messages, tools, onDelta, onReasoning)
+}
+
+func TestEngineModelIdleTimeout(t *testing.T) {
+	const idleTimeout = time.Minute
+	const delay = 50 * time.Second
+	type fragment struct{ text, reasoning string }
+	tests := []struct {
+		name      string
+		fragments []fragment
+		cancel    bool
+		want      time.Duration
+		wantErr   error
+	}{
+		{name: "no first output", want: idleTimeout, wantErr: context.DeadlineExceeded},
+		{
+			name: "empty fragments are idle", fragments: []fragment{{}},
+			want: idleTimeout, wantErr: context.DeadlineExceeded,
+		},
+		{
+			name: "stall after text", fragments: []fragment{{text: "working"}},
+			want: delay + idleTimeout, wantErr: context.DeadlineExceeded,
+		},
+		{
+			name:      "reasoning and text both rearm the timer",
+			fragments: []fragment{{reasoning: "thinking"}, {text: "done"}, {}},
+			want:      3 * delay,
+		},
+		{name: "parent cancellation", cancel: true, want: delay, wantErr: context.Canceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*idleTimeout)
+				defer cancel()
+				if tt.cancel {
+					time.AfterFunc(delay, cancel)
+				}
+				client := &reasoningStreamingTestClient{streamReasoning: func(
+					ctx context.Context, _ string, _ []conversation.Message, _ []ToolDefinition,
+					onDelta, onReasoning func(string),
+				) (ModelClientResult, error) {
+					for _, chunk := range tt.fragments {
+						time.Sleep(delay)
+						onDelta(chunk.text)
+						onReasoning(chunk.reasoning)
+					}
+					if tt.wantErr != nil {
+						<-ctx.Done()
+					}
+					return assistantResult("done"), ctx.Err()
+				}}
+				engine := NewEngine(client, nil, []string{"pinned"})
+				engine.SetModelIdleTimeout(idleTimeout)
+				start := time.Now()
+				result, err := engine.Run(ctx, EngineRequest{})
+				if got := time.Since(start); got != tt.want {
+					t.Fatalf("elapsed = %s, want %s", got, tt.want)
+				}
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("Run() error = %v, want %v", err, tt.wantErr)
+				}
+				if tt.wantErr == context.DeadlineExceeded &&
+					!strings.Contains(err.Error(), `model "pinned" idle timeout after 1m0s`) {
+					t.Fatalf("Run() did not identify the idle model and duration: %v", err)
+				}
+				if tt.wantErr == nil && result.FinalText != "done" {
+					t.Fatalf("final text = %q, want done", result.FinalText)
+				}
+			})
+		})
+	}
+}
+
+func TestEngineModelIdleTimeoutStartsFreshOnFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const idleTimeout = time.Minute
+		ctx, cancel := context.WithTimeout(t.Context(), 3*idleTimeout)
+		defer cancel()
+		client := &streamingTestClient{stream: func(
+			ctx context.Context, model string, _ []conversation.Message, _ []ToolDefinition,
+			onDelta func(string),
+		) (ModelClientResult, error) {
+			if model == "idle" {
+				<-ctx.Done()
+				return ModelClientResult{}, ctx.Err()
+			}
+			time.Sleep(idleTimeout - time.Second)
+			onDelta("done")
+			return assistantResult("done"), ctx.Err()
+		}}
+		engine := NewEngine(client, nil, []string{"idle", "fallback"})
+		engine.SetModelIdleTimeout(idleTimeout)
+		start := time.Now()
+		result, err := engine.Run(ctx, EngineRequest{})
+		if err != nil || result.ModelRef != "fallback" || result.FinalText != "done" {
+			t.Fatalf("Run() = %#v, %v, want fallback success", result, err)
+		}
+		if got, want := time.Since(start), 2*idleTimeout-time.Second; got != want {
+			t.Fatalf("elapsed = %s, want %s", got, want)
+		}
+	})
 }
 
 func TestLoopReasoningStreamingPreservesTranscriptAndEventOrder(t *testing.T) {

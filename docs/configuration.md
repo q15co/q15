@@ -285,6 +285,10 @@ Notes:
 - `agent.tools.schedule` controls agent-created scheduled jobs. When omitted it allows up to 64 jobs
   and caps each run at 16 model/tool turns
 
+- each scheduled model attempt fails after 60 seconds without streamed text or reasoning. Each
+  nonempty text or reasoning fragment starts a fresh interval. Context preparation has a five-minute
+  deadline, and each tool call has a six-minute deadline. The job has no overall wall-clock cap.
+
 - each job declares its own `allowed_tools` when it is created or updated. The main agent selects
   only the capabilities required by that job; an empty list runs without tools
 
