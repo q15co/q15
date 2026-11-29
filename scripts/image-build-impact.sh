@@ -71,6 +71,7 @@ while IFS= read -r file; do
 
 	if matches_any "${file}" \
 		"systems/web/ui/**" \
+		"systems/web/internal/server/**" \
 		"brand/svg/**" \
 		"scripts/sync-ui-brand.py" \
 		"libs/chat-contract/browser/**" \
