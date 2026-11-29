@@ -26,7 +26,7 @@ const (
 
 	ollamaReplayKey = "ollama"
 
-	toolImageFollowupText      = "Use the attached image output from the previous tool result when continuing."
+	toolImageFollowupText      = "Use the attached tool output images when continuing."
 	assistantImageFollowupText = "Use the attached image output from the assistant's previous response when continuing."
 	systemOnlyFollowupText     = "Use the system instructions above as the full task definition and complete them directly."
 )
@@ -204,6 +204,7 @@ func mapMessages(
 ) ([]ollamaapi.Message, error) {
 	out := make([]ollamaapi.Message, 0, len(messages)+1)
 	droppedReplayParts := 0
+	droppedOrphanResults := 0
 	hasUserMessage := false
 	hasSystemMessage := false
 	for _, message := range messages {
@@ -217,6 +218,8 @@ func mapMessages(
 	needsBootstrap := hasSystemMessage && !hasUserMessage
 	insertedBootstrap := false
 	toolNamesByID := make(map[string]string)
+	var pendingAssistantImage ollamaapi.Message
+	var pendingToolImages []ollamaapi.ImageData
 
 	for i := 0; i < len(messages); i++ {
 		msg := messages[i]
@@ -260,11 +263,7 @@ func mapMessages(
 			if ok {
 				out = append(out, assistantMessage)
 				for _, toolCall := range assistantMessage.ToolCalls {
-					id := strings.TrimSpace(toolCall.ID)
-					name := strings.TrimSpace(toolCall.Function.Name)
-					if id != "" && name != "" {
-						toolNamesByID[id] = name
-					}
+					toolNamesByID[toolCall.ID] = toolCall.Function.Name
 				}
 			}
 			if imageFollowup, hasImages, err := buildAssistantImageFollowupMessage(
@@ -273,43 +272,59 @@ func mapMessages(
 			); err != nil {
 				return nil, fmt.Errorf("message %d: %w", i, err)
 			} else if hasImages {
-				out = append(out, imageFollowup)
+				pendingAssistantImage = imageFollowup
 			}
 		case conversation.ToolRole:
-			toolParts := 0
-			imageParts := make([]conversation.Part, 0, len(msg.Parts))
+			hasToolContent := false
 			for _, part := range conversation.NormalizeParts(msg.Parts) {
 				switch part.Type {
 				case conversation.ToolResultPartType:
-					toolParts++
-					toolCallID := strings.TrimSpace(part.ToolCallID)
-					if toolCallID == "" {
-						return nil, fmt.Errorf("message %d: tool result missing tool call id", i)
+					hasToolContent = true
+					toolName, announced := toolNamesByID[part.ToolCallID]
+					if !announced {
+						droppedOrphanResults++
+						continue
 					}
 					out = append(out, ollamaapi.Message{
 						Role:       "tool",
 						Content:    part.Content,
-						ToolName:   toolNamesByID[toolCallID],
-						ToolCallID: toolCallID,
+						ToolName:   toolName,
+						ToolCallID: part.ToolCallID,
 					})
 				case conversation.MediaPartType:
 					if part.MediaKind == conversation.MediaKindImage {
-						imageParts = append(imageParts, part)
+						hasToolContent = true
+						image, err := resolveImagePart(part, mediaStore)
+						if err != nil {
+							return nil, fmt.Errorf("message %d: resolve image input: %w", i, err)
+						}
+						pendingToolImages = append(pendingToolImages, image)
 					}
 				}
 			}
-			if toolParts == 0 && len(imageParts) == 0 {
+			if !hasToolContent {
 				return nil, fmt.Errorf("message %d: tool message missing tool result part", i)
-			}
-			if len(imageParts) > 0 {
-				followup, err := buildToolImageFollowupMessage(imageParts, mediaStore)
-				if err != nil {
-					return nil, fmt.Errorf("message %d: %w", i, err)
-				}
-				out = append(out, followup)
 			}
 		default:
 			return nil, fmt.Errorf("message %d: unsupported role %q", i, msg.Role)
+		}
+
+		// Synthetic user messages would split the assistant's tool call and result sequence.
+		if i+1 < len(messages) && messages[i+1].Role == conversation.ToolRole {
+			continue
+		}
+		clear(toolNamesByID)
+		if len(pendingAssistantImage.Images) > 0 {
+			out = append(out, pendingAssistantImage)
+			pendingAssistantImage = ollamaapi.Message{}
+		}
+		if len(pendingToolImages) > 0 {
+			out = append(out, ollamaapi.Message{
+				Role:    "user",
+				Content: toolImageFollowupText,
+				Images:  pendingToolImages,
+			})
+			pendingToolImages = nil
 		}
 	}
 	if needsBootstrap && !insertedBootstrap {
@@ -323,6 +338,12 @@ func mapMessages(
 		log.Printf(
 			"q15: ollama request dropped unmatched reasoning replay state parts=%d and continued with portable transcript fields",
 			droppedReplayParts,
+		)
+	}
+	if droppedOrphanResults > 0 {
+		log.Printf(
+			"q15: ollama request dropped orphaned tool results parts=%d",
+			droppedOrphanResults,
 		)
 	}
 
@@ -387,16 +408,6 @@ func resolveImagePart(
 		return nil, fmt.Errorf("decode image data URL: %w", err)
 	}
 	return ollamaapi.ImageData(raw), nil
-}
-
-func buildToolImageFollowupMessage(
-	imageParts []conversation.Part,
-	mediaStore q15media.Store,
-) (ollamaapi.Message, error) {
-	parts := make([]conversation.Part, 0, 1+len(imageParts))
-	parts = append(parts, conversation.Text(toolImageFollowupText, ""))
-	parts = append(parts, conversation.CloneParts(imageParts)...)
-	return buildUserMessage(conversation.UserMessageParts(parts...), mediaStore)
 }
 
 func buildAssistantImageFollowupMessage(
