@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/q15co/q15/libs/exec-contract/execpb"
@@ -13,6 +14,82 @@ import (
 	"github.com/q15co/q15/systems/agent/internal/fileops"
 	q15media "github.com/q15co/q15/systems/agent/internal/media"
 )
+
+func TestExecToolDescriptionReportsGPUAvailability(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		capabilities []*execpb.RuntimeCapability
+		resources    *execpb.RuntimeResources
+		want         string
+		capacity     string
+	}{
+		{
+			name:         "GPU enabled",
+			capabilities: []*execpb.RuntimeCapability{{Name: "gpu", Enabled: true}},
+			resources: &execpb.RuntimeResources{
+				Architecture:     "amd64",
+				CpuModel:         "Test CPU",
+				LogicalCpus:      12,
+				CpuQuotaCores:    1.5,
+				MemoryBytes:      32 << 30,
+				MemoryLimitBytes: 3 << 30,
+				Gpus:             []*execpb.RuntimeGPU{{Model: "NVIDIA GeForce RTX 2060", MemoryBytes: 6 << 30}},
+			},
+			capacity: "amd64 architecture, 12 logical CPUs (Test CPU), a CPU quota of 1.5 cores, " +
+				"3.0 GiB RAM (cgroup limit), NVIDIA GeForce RTX 2060 (6.0 GiB VRAM)",
+			want: "available. " +
+				"Run `nvidia-smi -L` with `packages` omitted to list GPUs.",
+		},
+		{
+			name:         "GPU disabled",
+			capabilities: []*execpb.RuntimeCapability{{Name: "gpu"}},
+			resources:    &execpb.RuntimeResources{MemoryBytes: 8 << 30},
+			capacity:     "8.0 GiB system RAM",
+			want:         "unavailable.",
+		},
+		{name: "older exec service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info, err := resolveRuntimeEnvironment(&execpb.GetRuntimeInfoResponse{
+				WorkspaceDir: "/workspace",
+				MemoryDir:    "/memory",
+				MediaDir:     "/media",
+				SkillsDir:    "/skills",
+				ExecutorType: "local-nix-shell",
+				Capabilities: tc.capabilities,
+				Resources:    tc.resources,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			toolList, err := buildToolList(toolDeps{execRuntime: info.Exec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry, err := agent.NewToolRegistry(toolList...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defs := agent.FilterToolRegistry(registry, []string{"exec"}).Definitions()
+			if len(defs) != 1 {
+				t.Fatalf("got %d exec definitions, want 1", len(defs))
+			}
+			_, reported, found := strings.Cut(defs[0].Description, "NVIDIA GPU access is ")
+			if found != (tc.want != "") || reported != tc.want {
+				t.Errorf("GPU description = %q (present %t), want %q", reported, found, tc.want)
+			}
+			_, capacity, found := strings.Cut(
+				defs[0].Description,
+				"Executor capacity at startup includes ",
+			)
+			if found != (tc.capacity != "") ||
+				(found && !strings.HasPrefix(capacity, tc.capacity+".")) {
+				t.Errorf("description %q is missing capacity %q", defs[0].Description, tc.capacity)
+			}
+		})
+	}
+}
 
 func TestBuildToolListIncludesOnlyCurrentRuntimeTools(t *testing.T) {
 	t.Parallel()

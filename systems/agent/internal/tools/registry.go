@@ -59,9 +59,12 @@ func NewApplyPatch(exec FileToolExecutor) *files.ApplyPatch {
 	return files.NewApplyPatch(exec)
 }
 
+// ExecRuntimeInfo contains the capabilities reported by the execution service.
+type ExecRuntimeInfo = exec.RuntimeInfo
+
 // NewExec delegates to exec.NewExec.
-func NewExec(client execution.Service, floorCommands []string) *exec.Exec {
-	return exec.NewExec(client, floorCommands...)
+func NewExec(client execution.Service, runtime ExecRuntimeInfo) *exec.Exec {
+	return exec.NewExec(client, runtime)
 }
 
 // NewExecList delegates to exec.NewList.

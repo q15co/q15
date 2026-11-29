@@ -92,6 +92,7 @@ func Serve(ctx context.Context, cfg Settings) error {
 	if err != nil {
 		return err
 	}
+	resources := probeRuntimeResources(ctx)
 	api, err := service.NewGRPCServer(manager, service.RuntimeInfo{
 		ServiceVersion:      cfg.ServiceVersion,
 		ExecutorType:        cfg.Executor.Type(),
@@ -102,6 +103,7 @@ func Serve(ctx context.Context, cfg Settings) error {
 		ProxyEnabled:        proxyProfile.Enabled,
 		ProxyPolicyRevision: proxyProfile.PolicyRevision,
 		ExecFloorCommands:   floorCommands,
+		Resources:           resources,
 	})
 	if err != nil {
 		return err

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // RuntimeInfo describes service-owned runtime metadata.
@@ -23,6 +24,7 @@ type RuntimeInfo struct {
 	ProxyEnabled        bool
 	ProxyPolicyRevision string
 	ExecFloorCommands   []string
+	Resources           *execpb.RuntimeResources
 }
 
 // GRPCServer implements the execution service API.
@@ -68,12 +70,14 @@ func (s *GRPCServer) GetRuntimeInfo(
 		ProxyEnabled:        s.info.ProxyEnabled,
 		ProxyPolicyRevision: s.info.ProxyPolicyRevision,
 		ExecFloorCommands:   append([]string(nil), s.info.ExecFloorCommands...),
+		Resources:           proto.CloneOf(s.info.Resources),
 		Capabilities: []*execpb.RuntimeCapability{
 			{Name: "sessions", Enabled: true},
 			{Name: "list_sessions", Enabled: true},
 			{Name: "watch", Enabled: true},
 			{Name: "stdin", Enabled: true},
 			{Name: "terminate", Enabled: true},
+			{Name: "gpu", Enabled: len(s.info.Resources.GetGpus()) > 0},
 		},
 	}, nil
 }

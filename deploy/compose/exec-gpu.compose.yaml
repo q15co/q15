@@ -1,0 +1,4 @@
+services:
+  q15-exec:
+    devices:
+      - ${Q15_EXEC_GPU_DEVICE:-nvidia.com/gpu=all}

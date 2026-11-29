@@ -17,24 +17,33 @@ import (
 
 // Exec runs one command through the configured execution service.
 type Exec struct {
-	client        execution.Service
-	floorCommands []string
+	client              execution.Service
+	floorCommands       []string
+	resourceDescription string
+}
+
+// RuntimeInfo contains the capabilities reported by the execution service.
+type RuntimeInfo struct {
+	FloorCommands []string
+	GPUAvailable  *bool // nil when the service does not report GPU availability
+	Resources     *execpb.RuntimeResources
 }
 
 // NewExec constructs an exec tool backed by the provided session service client.
-// floorCommands must be the installed command manifest reported by that service.
-func NewExec(client execution.Service, floorCommands ...string) *Exec {
+func NewExec(client execution.Service, runtime RuntimeInfo) *Exec {
 	return &Exec{
-		client:        client,
-		floorCommands: append([]string(nil), floorCommands...),
+		client:              client,
+		floorCommands:       slices.Clone(runtime.FloorCommands),
+		resourceDescription: describeRuntime(runtime),
 	}
 }
 
 // Definition returns the tool schema exposed to the model.
 func (e *Exec) Definition() agent.ToolDefinition {
 	definition := agent.ToolDefinition{
-		Name:        "exec",
-		Description: "Run a command through the configured execution service, returning output if it finishes within the wait window or a session handle if it keeps running",
+		Name: "exec",
+		Description: "Run a command through the configured execution service, returning output if it finishes within the wait window or a session handle if it keeps running" +
+			e.resourceDescription,
 		PromptGuidance: []string{
 			"Use for commands, builds, tests, formatting, git, dev servers, browser sessions, daemons, and interactive CLI workflows.",
 			"The packages array is optional; omit it or pass [] when the command only needs the runtime shell, and include nix installables only when extra tools are needed.",
@@ -119,7 +128,7 @@ func execFloorPromptGuidance(floorCommands []string) []string {
 			"Commands deliberately absent from the base floor: "+strings.Join(absences, ", ")+".",
 		)
 	}
-	return append(guidance, "Anything not listed as present must be named in `packages`.")
+	return guidance
 }
 
 // Run executes one shell command from raw JSON tool arguments.

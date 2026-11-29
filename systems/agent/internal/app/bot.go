@@ -33,6 +33,7 @@ import (
 	"github.com/q15co/q15/systems/agent/internal/schedulestore"
 	"github.com/q15co/q15/systems/agent/internal/selectionstore"
 	q15skills "github.com/q15co/q15/systems/agent/internal/skills"
+	"github.com/q15co/q15/systems/agent/internal/tools"
 	"github.com/q15co/q15/systems/agent/internal/tools/subagent"
 )
 
@@ -46,7 +47,7 @@ type runtimeEnvironmentInfo struct {
 	ExecutorType        string
 	ProxyEnabled        bool
 	ProxyPolicyRevision string
-	ExecFloorCommands   []string
+	Exec                tools.ExecRuntimeInfo
 }
 
 // runBot is the composition root: it builds the selection store, model adapter,
@@ -159,14 +160,14 @@ func runBot(ctx context.Context, rt config.AgentRuntime, registry *modelcatalog.
 		defer embeddingService.Close()
 	}
 	baseToolList, err := buildToolList(toolDeps{
-		execClient:        executionClient,
-		execFloorCommands: runtimeInfo.ExecFloorCommands,
-		fileExec:          fileExec,
-		skillManager:      skillManager,
-		fileSettings:      fileSettings,
-		mediaStore:        mediaStore,
-		embeddingService:  embeddingService,
-		webSearch:         rt.Tools.WebSearch,
+		execClient:       executionClient,
+		execRuntime:      runtimeInfo.Exec,
+		fileExec:         fileExec,
+		skillManager:     skillManager,
+		fileSettings:     fileSettings,
+		mediaStore:       mediaStore,
+		embeddingService: embeddingService,
+		webSearch:        rt.Tools.WebSearch,
 	})
 	if err != nil {
 		return fmt.Errorf("configure tools for agent %q: %w", rt.Name, err)
@@ -618,6 +619,17 @@ func resolveRuntimeEnvironment(
 			"exec service runtime info is missing executor_type",
 		)
 	}
+	execRuntime := tools.ExecRuntimeInfo{
+		FloorCommands: append([]string(nil), info.GetExecFloorCommands()...),
+		Resources:     info.GetResources(),
+	}
+	for _, capability := range info.GetCapabilities() {
+		if capability.GetName() == "gpu" {
+			available := capability.GetEnabled()
+			execRuntime.GPUAvailable = &available
+			break
+		}
+	}
 	return runtimeEnvironmentInfo{
 		WorkspaceDir:        workspaceDir,
 		MemoryDir:           memoryDir,
@@ -626,7 +638,7 @@ func resolveRuntimeEnvironment(
 		ExecutorType:        executorType,
 		ProxyEnabled:        info.GetProxyEnabled(),
 		ProxyPolicyRevision: strings.TrimSpace(info.GetProxyPolicyRevision()),
-		ExecFloorCommands:   append([]string(nil), info.GetExecFloorCommands()...),
+		Exec:                execRuntime,
 	}, nil
 }
 
