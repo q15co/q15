@@ -63,7 +63,7 @@ func TestSessionFailsWhenModelNeverStreams(t *testing.T) {
 	})
 }
 
-// streamingProgressModel streams one content delta between two sleeps, so a
+// streamingProgressModel streams content deltas between two sleeps, so a
 // test can place progress inside the idle window and still return after the
 // original deadline would have expired.
 type streamingProgressModel struct {
@@ -117,7 +117,10 @@ func TestSessionSurvivesProgressInsideIdleWindow(t *testing.T) {
 				return agent.ModelClientResult{}, err
 			}
 			if onDelta != nil {
-				onDelta("still working")
+				// Per-chunk entries would fill the default session read budget.
+				for range 1000 {
+					onDelta("still working")
+				}
 			}
 			if err := sleepContext(ctx, 2*time.Minute); err != nil {
 				return agent.ModelClientResult{}, err
@@ -152,6 +155,9 @@ func TestSessionSurvivesProgressInsideIdleWindow(t *testing.T) {
 		}
 		if !strings.Contains(read, "Status: completed\n") {
 			t.Fatalf("session read = %q, want a completed session", read)
+		}
+		if !strings.Contains(read, "completed: done\n") {
+			t.Fatal("default session read omitted the completion event and answer")
 		}
 	})
 }

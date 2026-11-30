@@ -487,6 +487,11 @@ func (m *Manager) run(
 		close(s.done)
 	}()
 	observer := agent.RunObserverFunc(func(_ context.Context, ev agent.RunEvent) {
+		switch ev.Type {
+		case agent.RunEventModelTurnDelta, agent.RunEventModelReasoningDelta:
+			// The engine already uses these deltas to refresh the idle timer.
+			return
+		}
 		text := ev.FinalText
 		if text == "" {
 			text = ev.ToolOutput
