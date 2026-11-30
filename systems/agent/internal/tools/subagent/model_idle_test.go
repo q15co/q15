@@ -53,7 +53,7 @@ func TestSessionFailsWhenModelNeverStreams(t *testing.T) {
 		for _, want := range []string{
 			"Status: failed\n",
 			"Error: model complete:",
-			"model \"child\" idle timeout after 5m0s",
+			"model \"child\" idle timeout after 5m0s without response progress",
 			"\n[1] failed: model complete:",
 		} {
 			if !strings.Contains(read, want) {
@@ -158,6 +158,70 @@ func TestSessionSurvivesProgressInsideIdleWindow(t *testing.T) {
 		}
 		if !strings.Contains(read, "completed: done\n") {
 			t.Fatal("default session read omitted the completion event and answer")
+		}
+	})
+}
+
+type slowReadTool struct{ noopTool }
+
+func (slowReadTool) Run(ctx context.Context, _ string) (string, error) {
+	if err := sleepContext(ctx, 6*time.Minute); err != nil {
+		return "", err
+	}
+	return "read result", nil
+}
+
+func TestSessionSurvivesProviderProgressAndLongTool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		model := &recordingModel{complete: func(
+			ctx context.Context,
+			_ string,
+			_ []conversation.Message,
+			_ []agent.ToolDefinition,
+			call int,
+		) (agent.ModelClientResult, error) {
+			if err := sleepContext(ctx, 4*time.Minute); err != nil {
+				return agent.ModelClientResult{}, err
+			}
+			if call == 2 {
+				return assistantResult("done"), nil
+			}
+			agent.ReportModelProgress(ctx)
+			if err := sleepContext(ctx, 2*time.Minute); err != nil {
+				return agent.ModelClientResult{}, err
+			}
+			return agent.ModelClientResult{Messages: []conversation.Message{
+				conversation.AssistantMessage(conversation.ToolCall("read", "read_file", `{}`)),
+			}}, nil
+		}}
+		manager := newTestManager(t, model)
+		tools, err := agent.NewToolRegistry(slowReadTool{noopTool{name: "read_file"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager.tools = tools
+		start := time.Now()
+		session, err := manager.Start(StartRequest{
+			ModelRef:     "child",
+			Task:         "read a file before answering",
+			AllowedTools: []string{"read_file"},
+			MaxTurns:     2,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-session.done:
+		case <-time.After(17 * time.Minute):
+			t.Fatalf("session %s did not finish", session.ID)
+		}
+		read := session.Read(0, defaultMaxOutput)
+		if elapsed := time.Since(start); elapsed != 16*time.Minute {
+			t.Fatalf("session finished after %s, want 16m0s; read = %q", elapsed, read)
+		}
+		if !strings.Contains(read, "tool_finished: read result\n") ||
+			!strings.Contains(read, "completed: done\n") {
+			t.Fatalf("session read = %q, want the tool result and final answer", read)
 		}
 	})
 }

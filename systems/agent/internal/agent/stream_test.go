@@ -46,13 +46,17 @@ func (c *reasoningStreamingTestClient) CompleteStreamWithReasoning(
 func TestEngineModelIdleTimeout(t *testing.T) {
 	const idleTimeout = time.Minute
 	const delay = 50 * time.Second
-	type fragment struct{ text, reasoning string }
+	type fragment struct {
+		text, reasoning  string
+		providerProgress bool
+	}
 	tests := []struct {
-		name      string
-		fragments []fragment
-		cancel    bool
-		want      time.Duration
-		wantErr   error
+		name                  string
+		fragments             []fragment
+		trackProviderProgress bool
+		cancel                bool
+		want                  time.Duration
+		wantErr               error
 	}{
 		{name: "no first output", want: idleTimeout, wantErr: context.DeadlineExceeded},
 		{
@@ -67,6 +71,19 @@ func TestEngineModelIdleTimeout(t *testing.T) {
 			name:      "reasoning and text both rearm the timer",
 			fragments: []fragment{{reasoning: "thinking"}, {text: "done"}, {}},
 			want:      3 * delay,
+		},
+		{
+			name:                  "stall after provider progress",
+			fragments:             []fragment{{providerProgress: true}},
+			trackProviderProgress: true,
+			want:                  delay + idleTimeout,
+			wantErr:               context.DeadlineExceeded,
+		},
+		{
+			name:      "text timeout ignores other provider progress",
+			fragments: []fragment{{providerProgress: true}},
+			want:      idleTimeout,
+			wantErr:   context.DeadlineExceeded,
 		},
 		{name: "parent cancellation", cancel: true, want: delay, wantErr: context.Canceled},
 	}
@@ -84,6 +101,9 @@ func TestEngineModelIdleTimeout(t *testing.T) {
 				) (ModelClientResult, error) {
 					for _, chunk := range tt.fragments {
 						time.Sleep(delay)
+						if chunk.providerProgress {
+							ReportModelProgress(ctx)
+						}
 						onDelta(chunk.text)
 						onReasoning(chunk.reasoning)
 					}
@@ -93,7 +113,11 @@ func TestEngineModelIdleTimeout(t *testing.T) {
 					return assistantResult("done"), ctx.Err()
 				}}
 				engine := NewEngine(client, nil, []string{"pinned"})
-				engine.SetModelIdleTimeout(idleTimeout)
+				if tt.trackProviderProgress {
+					engine.SetModelResponseIdleTimeout(idleTimeout)
+				} else {
+					engine.SetModelIdleTimeout(idleTimeout)
+				}
 				start := time.Now()
 				result, err := engine.Run(ctx, EngineRequest{})
 				if got := time.Since(start); got != tt.want {

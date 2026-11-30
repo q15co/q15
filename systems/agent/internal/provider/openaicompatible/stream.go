@@ -205,6 +205,10 @@ func (s *completionStream) add(
 			call.arguments.WriteString(fragment.Function.Arguments)
 		}
 		s.finishReason = choice.FinishReason
+		if delta.Refusal != "" || delta.ReasoningOpaque != "" || len(delta.ToolCalls) != 0 ||
+			s.finishReason != "" {
+			agent.ReportModelProgress(ctx)
+		}
 		if delta.ReasoningContent != "" && onReasoning != nil && ctx.Err() == nil {
 			onReasoning(delta.ReasoningContent)
 		}

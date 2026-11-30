@@ -27,12 +27,13 @@ func StaticModelRefSource(modelRefs []string) ModelRefSource {
 // Engine runs model/tool turns without assuming a user-facing chat turn or
 // transcript persistence strategy.
 type Engine struct {
-	modelClient      ModelClient
-	planner          modelselection.Planner
-	tools            ToolRegistry
-	modelRefSource   ModelRefSource
-	maxTurns         int
-	modelIdleTimeout time.Duration
+	modelClient         ModelClient
+	planner             modelselection.Planner
+	tools               ToolRegistry
+	modelRefSource      ModelRefSource
+	maxTurns            int
+	modelIdleTimeout    time.Duration
+	trackModelResponses bool
 }
 
 // EngineRequest describes one engine execution.
@@ -122,6 +123,14 @@ func (e *Engine) SetMaxTurns(maxTurns int) {
 // A zero duration disables the timeout.
 func (e *Engine) SetModelIdleTimeout(timeout time.Duration) {
 	e.modelIdleTimeout = timeout
+	e.trackModelResponses = false
+}
+
+// SetModelResponseIdleTimeout also counts provider response progress that does
+// not appear as text or reasoning. Each model attempt gets its own timer.
+func (e *Engine) SetModelResponseIdleTimeout(timeout time.Duration) {
+	e.modelIdleTimeout = timeout
+	e.trackModelResponses = true
 }
 
 // Run executes one model/tool cycle over the provided initial messages.
@@ -556,7 +565,12 @@ func (e *Engine) completeModel(
 	var noteProgress func()
 	if e.modelIdleTimeout > 0 {
 		var finish func() error
-		ctx, noteProgress, finish = withModelIdleTimeout(ctx, modelRef, e.modelIdleTimeout)
+		ctx, noteProgress, finish = withModelIdleTimeout(
+			ctx,
+			modelRef,
+			e.modelIdleTimeout,
+			e.trackModelResponses,
+		)
 		defer func() {
 			if idleErr := finish(); idleErr != nil {
 				result, err = ModelClientResult{}, idleErr

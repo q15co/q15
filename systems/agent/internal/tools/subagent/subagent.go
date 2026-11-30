@@ -380,7 +380,7 @@ func (m *Manager) Start(req StartRequest) (*Session, error) {
 	registry := agent.FilterToolRegistry(m.tools, allowedTools)
 	engine := agent.NewEngine(client, registry, []string{modelCfg.Ref})
 	engine.SetMaxTurns(req.MaxTurns)
-	engine.SetModelIdleTimeout(defaultModelIdleTimeout)
+	engine.SetModelResponseIdleTimeout(defaultModelIdleTimeout)
 	msg := strings.TrimSpace(req.Task)
 	if strings.TrimSpace(req.ExtraContext) != "" {
 		msg += "\n\nContext:\n" + strings.TrimSpace(req.ExtraContext)
