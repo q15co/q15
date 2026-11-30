@@ -114,6 +114,9 @@ type mediaAdaptiveClient struct {
 	providerModel string
 }
 
+var _ agent.StreamingModelClient = (*mediaAdaptiveClient)(nil)
+var _ agent.ReasoningStreamingModelClient = (*mediaAdaptiveClient)(nil)
+
 func (c *mediaAdaptiveClient) ContextForModel(ref string) agent.ModelContext {
 	model := c.boundModel
 	if c.registry != nil {
@@ -129,25 +132,26 @@ func (c *mediaAdaptiveClient) ContextForModel(ref string) agent.ModelContext {
 	}
 }
 
-func (c *mediaAdaptiveClient) Complete(
-	ctx context.Context,
+// prepare applies the bound-model capability checks and media adaptation that
+// every completion path shares. The checks live here rather than in Complete
+// because the engine reaches a streaming method whenever it arms the model idle
+// timer, and a path that skipped them would bypass the catalog guard.
+func (c *mediaAdaptiveClient) prepare(
 	model string,
 	messages []conversation.Message,
-	tools []agent.ToolDefinition,
-) (agent.ModelClientResult, error) {
+) (string, []conversation.Message, error) {
 	if c.registry != nil {
 		current, ok := c.registry.Lookup(c.boundModel.ProviderName, c.boundModel.Ref)
 		if !ok || current.ProviderModel != c.boundModel.ProviderModel {
-			return agent.ModelClientResult{}, fmt.Errorf(
+			return "", nil, fmt.Errorf(
 				"role primary model %q: missing capability chat in the live catalog",
 				c.boundModel.ProviderModel,
 			)
 		}
 		if err := c.registry.RequireChat("primary", current); err != nil {
-			return agent.ModelClientResult{}, err
+			return "", nil, err
 		}
 	}
-	adapted := q15media.AdaptMediaToCapabilities(messages, c.support, c.store)
 	// Send the bound provider-facing model id (e.g. "gemma3:4b") to the inner
 	// provider client rather than the engine's agent-facing ref (e.g.
 	// "gemma3"). Falling back to the incoming model only when no provider model
@@ -156,7 +160,68 @@ func (c *mediaAdaptiveClient) Complete(
 	if strings.TrimSpace(providerModel) == "" {
 		providerModel = model
 	}
+	return providerModel, q15media.AdaptMediaToCapabilities(messages, c.support, c.store), nil
+}
+
+func (c *mediaAdaptiveClient) Complete(
+	ctx context.Context,
+	model string,
+	messages []conversation.Message,
+	tools []agent.ToolDefinition,
+) (agent.ModelClientResult, error) {
+	providerModel, adapted, err := c.prepare(model, messages)
+	if err != nil {
+		return agent.ModelClientResult{}, err
+	}
 	return c.inner.Complete(ctx, providerModel, adapted, tools)
+}
+
+// CompleteStream forwards content deltas so the engine's model idle timer
+// resets while a provider is still generating. Without this method the engine's
+// StreamingModelClient assertion fails and the session falls back to Complete,
+// which reports nothing until the provider returns: a generation longer than
+// the idle window then fails while chunks are still arriving.
+func (c *mediaAdaptiveClient) CompleteStream(
+	ctx context.Context,
+	model string,
+	messages []conversation.Message,
+	tools []agent.ToolDefinition,
+	onDelta func(string),
+) (agent.ModelClientResult, error) {
+	streaming, ok := c.inner.(agent.StreamingModelClient)
+	if !ok {
+		return c.Complete(ctx, model, messages, tools)
+	}
+	providerModel, adapted, err := c.prepare(model, messages)
+	if err != nil {
+		return agent.ModelClientResult{}, err
+	}
+	return streaming.CompleteStream(ctx, providerModel, adapted, tools, onDelta)
+}
+
+// CompleteStreamWithReasoning forwards reasoning progress as well, so a model
+// that thinks before it speaks keeps its attempt alive. A client that streams
+// content but not reasoning falls back to CompleteStream: the content callback
+// still resets the timer.
+func (c *mediaAdaptiveClient) CompleteStreamWithReasoning(
+	ctx context.Context,
+	model string,
+	messages []conversation.Message,
+	tools []agent.ToolDefinition,
+	onDelta func(string),
+	onReasoning func(string),
+) (agent.ModelClientResult, error) {
+	streaming, ok := c.inner.(agent.ReasoningStreamingModelClient)
+	if !ok || onReasoning == nil {
+		return c.CompleteStream(ctx, model, messages, tools, onDelta)
+	}
+	providerModel, adapted, err := c.prepare(model, messages)
+	if err != nil {
+		return agent.ModelClientResult{}, err
+	}
+	return streaming.CompleteStreamWithReasoning(
+		ctx, providerModel, adapted, tools, onDelta, onReasoning,
+	)
 }
 
 // Manager tracks delegated sub-agent sessions.
