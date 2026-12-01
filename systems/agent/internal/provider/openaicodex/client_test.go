@@ -1,13 +1,17 @@
 package openaicodex
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/openai/openai-go/v3/responses"
@@ -15,6 +19,62 @@ import (
 	"github.com/q15co/q15/systems/agent/internal/conversation"
 	q15media "github.com/q15co/q15/systems/agent/internal/media"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestCompleteReportsProgressToIdleTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, err := NewClient(
+			nil,
+			roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				body, writer := io.Pipe()
+				go func() {
+					defer writer.Close()
+					for _, data := range []string{
+						`{"type":"response.output_text.delta","item_id":"msg_1","delta":"done"}`,
+						`{"type":"response.completed","response":{"id":"resp_1","status":"completed"}}`,
+					} {
+						select {
+						case <-req.Context().Done():
+							return
+						case <-time.After(4 * time.Minute):
+						}
+						if _, err := io.WriteString(writer, "data: "+data+"\n\n"); err != nil {
+							return
+						}
+					}
+				}()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       body,
+				}, nil
+			}),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.tokenSource = func(context.Context) (string, string, error) { return "test-token", "", nil }
+		engine := agent.NewEngine(client, nil, []string{"test-model"})
+		engine.SetModelResponseIdleTimeout(5 * time.Minute)
+		start := time.Now()
+		result, err := engine.Run(t.Context(), agent.EngineRequest{
+			Messages: []conversation.Message{conversation.UserMessage("answer")},
+		})
+		if err != nil || result.FinalText != "done" || time.Since(start) != 8*time.Minute {
+			t.Fatalf(
+				"Run() returned %q after %s, error = %v",
+				result.FinalText,
+				time.Since(start),
+				err,
+			)
+		}
+	})
+}
 
 func TestMapMessagesAndTools(t *testing.T) {
 	input, err := mapMessages([]conversation.Message{

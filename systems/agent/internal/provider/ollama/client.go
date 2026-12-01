@@ -631,6 +631,9 @@ func (c *streamCollector) Record(ctx context.Context, resp ollamaapi.ChatRespons
 	if len(resp.Message.ToolCalls) > 0 {
 		c.toolCalls = append(c.toolCalls, resp.Message.ToolCalls...)
 	}
+	if len(resp.Message.ToolCalls) > 0 || resp.Done {
+		agent.ReportModelProgress(ctx)
+	}
 	if strings.TrimSpace(resp.DoneReason) != "" {
 		c.finish = resp.DoneReason
 	}
