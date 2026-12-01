@@ -106,8 +106,29 @@ func (c *Client) Complete(
 		evt := stream.Current()
 		snapshot.Record(evt)
 		switch evt.Type {
+		case "response.output_text.delta",
+			"response.refusal.delta",
+			"response.reasoning_text.delta",
+			"response.reasoning_summary_text.delta",
+			"response.function_call_arguments.delta":
+			if evt.Delta != "" {
+				agent.ReportModelProgress(ctx)
+			}
+		case "response.output_item.added", "response.output_item.done":
+			if evt.Item.Type != "" {
+				agent.ReportModelProgress(ctx)
+			}
+		case "response.output_text.done", "response.reasoning_summary_text.done":
+			if evt.Text != "" {
+				agent.ReportModelProgress(ctx)
+			}
+		case "response.refusal.done":
+			if evt.Refusal != "" {
+				agent.ReportModelProgress(ctx)
+			}
 		case "response.done", "response.completed", "response.failed", "response.incomplete":
 			if isStreamResponsePresent(evt.Response) {
+				agent.ReportModelProgress(ctx)
 				respCopy := evt.Response
 				resp = &respCopy
 			}
