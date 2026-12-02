@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -80,7 +81,7 @@ func (r *Registry) Run(ctx context.Context, call ToolCall) (ToolResult, error) {
 
 	tool, ok := r.toolsByName[name]
 	if !ok {
-		return ToolResult{}, fmt.Errorf("unsupported tool: %s", name)
+		return ToolResult{}, fmt.Errorf("unsupported tool: %s (not registered in this runtime)", name)
 	}
 	if structured, ok := tool.(StructuredTool); ok {
 		return structured.RunResult(ctx, call.Arguments)
@@ -178,7 +179,31 @@ func (r *filteredRegistry) Run(ctx context.Context, call ToolCall) (ToolResult, 
 		return ToolResult{}, fmt.Errorf("tool call is missing name")
 	}
 	if _, ok := r.allowed[name]; !ok {
-		return ToolResult{}, fmt.Errorf("unsupported tool: %s", name)
+		return ToolResult{}, fmt.Errorf(
+			"unsupported tool: %s (not allowed in this session; allowed: %s)",
+			name,
+			describeAllowedTools(r.allowed),
+		)
 	}
 	return r.base.Run(ctx, call)
+}
+
+// describeAllowedTools renders an allowlist for an error message.
+//
+// A policy rejection and a resolution failure used to produce the same text,
+// which made a live "every tool call is unsupported" report impossible to
+// diagnose from the event log: the two cases could not be told apart, and the
+// computed allowlist was invisible. Naming the allowlist here puts the value
+// that decides the rejection into the tool result the model and the operator
+// already see.
+func describeAllowedTools(allowed map[string]struct{}) string {
+	if len(allowed) == 0 {
+		return "none"
+	}
+	names := make([]string, 0, len(allowed))
+	for name := range allowed {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }

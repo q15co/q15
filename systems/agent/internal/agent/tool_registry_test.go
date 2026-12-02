@@ -136,6 +136,41 @@ func TestToolRegistryUnknownTool(t *testing.T) {
 	}
 }
 
+// TestToolRegistrySeparatesPolicyRejectionFromUnknownTool is the diagnosability
+// half of #439: both cases used to report the bare "unsupported tool: X", so a
+// live session whose every call was rejected by the session's own allowlist
+// could not be told apart from one whose calls named tools this runtime never
+// registered.
+func TestToolRegistrySeparatesPolicyRejectionFromUnknownTool(t *testing.T) {
+	reg, err := NewToolRegistry(
+		&testTool{def: ToolDefinition{Name: "one"}},
+		&testTool{def: ToolDefinition{Name: "two"}},
+	)
+	if err != nil {
+		t.Fatalf("NewToolRegistry() error = %v", err)
+	}
+
+	_, err = reg.Run(context.Background(), ToolCall{Name: "missing"})
+	if err == nil || !strings.Contains(err.Error(), "not registered in this runtime") {
+		t.Fatalf("Run() error = %v, want a not-registered message", err)
+	}
+
+	filtered := FilterToolRegistry(reg, []string{"two"})
+	_, err = filtered.Run(context.Background(), ToolCall{Name: "one"})
+	if err == nil || !strings.Contains(err.Error(), "not allowed in this session") {
+		t.Fatalf("Run() error = %v, want a policy rejection message", err)
+	}
+	if !strings.Contains(err.Error(), "allowed: two") {
+		t.Fatalf("Run() error = %v, want the computed allowlist in the message", err)
+	}
+
+	empty := FilterToolRegistry(reg, nil)
+	_, err = empty.Run(context.Background(), ToolCall{Name: "one"})
+	if err == nil || !strings.Contains(err.Error(), "allowed: none") {
+		t.Fatalf("Run() error = %v, want an empty-allowlist message", err)
+	}
+}
+
 func TestToolRegistryDefinitionsReturnsCopy(t *testing.T) {
 	reg, err := NewToolRegistry(&testTool{def: ToolDefinition{Name: "one", Description: "orig"}})
 	if err != nil {
