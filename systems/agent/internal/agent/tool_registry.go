@@ -81,7 +81,10 @@ func (r *Registry) Run(ctx context.Context, call ToolCall) (ToolResult, error) {
 
 	tool, ok := r.toolsByName[name]
 	if !ok {
-		return ToolResult{}, fmt.Errorf("unsupported tool: %s (not registered in this runtime)", name)
+		return ToolResult{}, fmt.Errorf(
+			"unsupported tool: %s (not registered in this runtime)",
+			name,
+		)
 	}
 	if structured, ok := tool.(StructuredTool); ok {
 		return structured.RunResult(ctx, call.Arguments)
