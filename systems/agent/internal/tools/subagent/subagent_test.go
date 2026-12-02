@@ -815,6 +815,162 @@ func TestSpawnRunInjectsSkillBodyAndUnionsTools(t *testing.T) {
 	}
 }
 
+// toolCallModelResult is one model turn that asks for a tool instead of
+// answering, so a test can drive a real execution through the child engine.
+func toolCallModelResult(id, name, arguments string) agent.ModelClientResult {
+	return agent.ModelClientResult{
+		Messages: []conversation.Message{
+			conversation.AssistantMessage(conversation.ToolCall(id, name, arguments)),
+		},
+		FinishReason: "tool_calls",
+	}
+}
+
+// recordingTool reports every execution over a channel so a test can prove the
+// delegated session ran the tool rather than only advertising its definition.
+type recordingTool struct {
+	name string
+	runs chan string
+}
+
+func (t *recordingTool) Definition() agent.ToolDefinition {
+	return agent.ToolDefinition{Name: t.name}
+}
+
+func (t *recordingTool) Run(_ context.Context, args string) (string, error) {
+	select {
+	case t.runs <- args:
+	default:
+	}
+	return "ran " + t.name, nil
+}
+
+// failingTool always errors, so the finished event carries both the engine's
+// "tool error: ..." output and the structured error.
+type failingTool struct {
+	name string
+	err  string
+}
+
+func (t failingTool) Definition() agent.ToolDefinition {
+	return agent.ToolDefinition{Name: t.name}
+}
+
+func (t failingTool) Run(context.Context, string) (string, error) {
+	return "", errors.New(t.err)
+}
+
+// TestSpawnRunExecutesAllowedToolWithSkills is the execution half of #439: the
+// existing coverage asserted which definitions were exposed but never ran one,
+// so a session whose every call was rejected could still pass.
+func TestSpawnRunExecutesAllowedToolWithSkills(t *testing.T) {
+	t.Parallel()
+
+	execTool := &recordingTool{name: "exec", runs: make(chan string, 1)}
+	model := &recordingModel{
+		complete: func(
+			_ context.Context,
+			_ string,
+			_ []conversation.Message,
+			_ []agent.ToolDefinition,
+			call int,
+		) (agent.ModelClientResult, error) {
+			if call == 1 {
+				return toolCallModelResult("call-1", "exec", `{"command":"echo ok"}`), nil
+			}
+			return assistantResult("done"), nil
+		},
+	}
+	manager := newTestManagerWithResolver(
+		t,
+		model,
+		[]agent.Tool{execTool, &noopTool{name: "read_file"}},
+		&fakeSkillResolver{},
+	)
+
+	session, err := manager.Start(StartRequest{
+		ModelRef:     "child",
+		Task:         "run it",
+		AllowedTools: []string{"exec"},
+		Skills: []Skill{{
+			Name:   "demo-skill",
+			Body:   "# Demo\nUse exec for shell work.",
+			Tools:  []string{"exec"},
+			Source: "shared",
+		}},
+		MaxTurns: 3,
+	})
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	waitDone(t, session)
+
+	select {
+	case args := <-execTool.runs:
+		if !strings.Contains(args, "echo ok") {
+			t.Fatalf("exec ran with args %q, want the model's arguments", args)
+		}
+	default:
+		t.Fatal("exec was never executed by the delegated session")
+	}
+
+	got := session.Read(0, defaultMaxOutput)
+	if !strings.Contains(got, "tool_finished: ran exec") {
+		t.Fatalf("session read missing tool execution:\n%s", got)
+	}
+	if strings.Contains(got, "unsupported tool") {
+		t.Fatalf("session read contains a rejected tool call:\n%s", got)
+	}
+}
+
+// TestSessionReadRendersToolErrorOnce covers the doubled message in #439:
+// the engine prefixes the error into the output and the observer records the
+// same error on the event, so the event log printed it twice.
+func TestSessionReadRendersToolErrorOnce(t *testing.T) {
+	t.Parallel()
+
+	const failure = "boom"
+	model := &recordingModel{
+		complete: func(
+			_ context.Context,
+			_ string,
+			_ []conversation.Message,
+			_ []agent.ToolDefinition,
+			call int,
+		) (agent.ModelClientResult, error) {
+			if call == 1 {
+				return toolCallModelResult("call-1", "broken", `{}`), nil
+			}
+			return assistantResult("done"), nil
+		},
+	}
+	manager := newTestManagerWithResolver(
+		t,
+		model,
+		[]agent.Tool{failingTool{name: "broken", err: failure}},
+		&fakeSkillResolver{},
+	)
+
+	session, err := manager.Start(StartRequest{
+		ModelRef:     "child",
+		Task:         "break it",
+		AllowedTools: []string{"broken"},
+		MaxTurns:     3,
+	})
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	waitDone(t, session)
+
+	got := session.Read(0, defaultMaxOutput)
+	if n := strings.Count(got, failure); n != 1 {
+		t.Fatalf("error rendered %d times, want 1:\n%s", n, got)
+	}
+	if !strings.Contains(got, "tool_finished: tool error: "+failure) {
+		t.Fatalf("session read missing the engine's tool error output:\n%s", got)
+	}
+}
+
 func TestSpawnRunNoSkillsPreservesNoToolDefault(t *testing.T) {
 	t.Parallel()
 

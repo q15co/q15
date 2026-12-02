@@ -747,7 +747,13 @@ func (s *Session) Read(after, maxChars int) string {
 		if e.Text != "" {
 			line += ": " + e.Text
 		}
-		if e.Error != "" {
+		// The engine turns a tool error into "tool error: <err>" output before
+		// it emits the finished event, and the observer records that same error
+		// on the event as well. Rendering both produced
+		// "tool error: unsupported tool: X: unsupported tool: X" (#439). The
+		// structured error stays on the event; it is only skipped here when the
+		// text already carries it.
+		if e.Error != "" && !strings.Contains(e.Text, e.Error) {
 			line += ": " + e.Error
 		}
 		line += "\n"
