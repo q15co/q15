@@ -22,7 +22,7 @@ assert_impact '{"agent":true,"exec":false,"proxy":false,"web":false,"ui":false}'
 assert_impact '{"agent":false,"exec":true,"proxy":false,"web":false,"ui":false}' \
 	'systems/exec/internal/service/grpc.go'
 assert_impact '{"agent":false,"exec":true,"proxy":false,"web":false,"ui":false}' \
-	'docker/exec-floor.txt'
+	'containers/exec-floor.txt'
 assert_impact '{"agent":false,"exec":false,"proxy":true,"web":false,"ui":false}' \
 	'systems/proxy/internal/service/grpc.go'
 assert_impact '{"agent":true,"exec":true,"proxy":false,"web":false,"ui":false}' \
@@ -34,7 +34,7 @@ assert_impact '{"agent":false,"exec":true,"proxy":true,"web":false,"ui":false}' 
 assert_impact '{"agent":true,"exec":true,"proxy":true,"web":true,"ui":false}' \
 	'go.work'
 assert_impact '{"agent":true,"exec":true,"proxy":true,"web":true,"ui":true}' \
-	'.dockerignore'
+	'.containerignore'
 assert_impact '{"agent":true,"exec":true,"proxy":true,"web":false,"ui":false}' \
 	'systems/agent/main.go' \
 	'systems/exec/main.go' \
@@ -52,7 +52,7 @@ assert_impact '{"agent":false,"exec":false,"proxy":false,"web":true,"ui":true}' 
 assert_impact '{"agent":false,"exec":false,"proxy":false,"web":true,"ui":true}' \
 	'brand/svg/q15-mark-mocha.svg'
 assert_impact '{"agent":false,"exec":false,"proxy":false,"web":true,"ui":true}' \
-	'docker/web.Dockerfile' \
+	'containers/web.Containerfile' \
 	'scripts/tool-versions.sh'
 assert_impact '{"agent":false,"exec":false,"proxy":false,"web":false,"ui":true}' \
 	'scripts/lib/common.sh' \

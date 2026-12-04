@@ -2,7 +2,7 @@
 // units.
 //
 // A stack is a deployment, not a process. The profile names the containers, the
-// images and the models they run, the network and the volumes they own, and the
+// images and the models they run, the networks and volumes they own, and the
 // port a person reaches them on. The units are rendered from that profile, and
 // so are the two files a stack consumes, the agent's configuration and the
 // proxy's policy, so the models a stack pulls and the models it is configured to
@@ -328,11 +328,6 @@ func (p Profile) resource(service string) string {
 // volume an existing deployment already holds its data in.
 func (p Profile) volumeName(suffix string) string {
 	return p.ResourceName() + "_" + suffix
-}
-
-// NetworkName is the name of the network every container joins.
-func (p Profile) NetworkName() string {
-	return p.ResourceName() + "-net"
 }
 
 // DefaultStateDir is where a stack's rendered state lives: the CLI's own

@@ -85,7 +85,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Docker Buildx
+      - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Detect changed services
@@ -185,30 +185,30 @@ jobs:
           build_entry() {
             local service="$1"
             local image="$2"
-            local dockerfile="$3"
+            local containerfile="$3"
             local platform="$4"
             local platform_id="$5"
             local runner="$6"
-            printf '{"service":"%s","image":"%s","dockerfile":"%s","platform":"%s","platform_id":"%s","runner":"%s"}' \
-              "${service}" "${image}" "${dockerfile}" "${platform}" "${platform_id}" "${runner}"
+            printf '{"service":"%s","image":"%s","containerfile":"%s","platform":"%s","platform_id":"%s","runner":"%s"}' \
+              "${service}" "${image}" "${containerfile}" "${platform}" "${platform_id}" "${runner}"
           }
 
           build_entries=()
           if [[ "${AGENT}" == true ]]; then
-            build_entries+=("$(build_entry q15-agent ghcr.io/q15co/q15-agent docker/agent.Dockerfile linux/amd64 amd64 ubuntu-24.04)")
-            build_entries+=("$(build_entry q15-agent ghcr.io/q15co/q15-agent docker/agent.Dockerfile linux/arm64 arm64 ubuntu-24.04-arm)")
+            build_entries+=("$(build_entry q15-agent ghcr.io/q15co/q15-agent containers/agent.Containerfile linux/amd64 amd64 ubuntu-24.04)")
+            build_entries+=("$(build_entry q15-agent ghcr.io/q15co/q15-agent containers/agent.Containerfile linux/arm64 arm64 ubuntu-24.04-arm)")
           fi
           if [[ "${EXEC}" == true ]]; then
-            build_entries+=("$(build_entry q15-exec ghcr.io/q15co/q15-exec docker/exec.Dockerfile linux/amd64 amd64 ubuntu-24.04)")
-            build_entries+=("$(build_entry q15-exec ghcr.io/q15co/q15-exec docker/exec.Dockerfile linux/arm64 arm64 ubuntu-24.04-arm)")
+            build_entries+=("$(build_entry q15-exec ghcr.io/q15co/q15-exec containers/exec.Containerfile linux/amd64 amd64 ubuntu-24.04)")
+            build_entries+=("$(build_entry q15-exec ghcr.io/q15co/q15-exec containers/exec.Containerfile linux/arm64 arm64 ubuntu-24.04-arm)")
           fi
           if [[ "${PROXY}" == true ]]; then
-            build_entries+=("$(build_entry q15-proxy ghcr.io/q15co/q15-proxy docker/proxy.Dockerfile linux/amd64 amd64 ubuntu-24.04)")
-            build_entries+=("$(build_entry q15-proxy ghcr.io/q15co/q15-proxy docker/proxy.Dockerfile linux/arm64 arm64 ubuntu-24.04-arm)")
+            build_entries+=("$(build_entry q15-proxy ghcr.io/q15co/q15-proxy containers/proxy.Containerfile linux/amd64 amd64 ubuntu-24.04)")
+            build_entries+=("$(build_entry q15-proxy ghcr.io/q15co/q15-proxy containers/proxy.Containerfile linux/arm64 arm64 ubuntu-24.04-arm)")
           fi
           if [[ "${WEB}" == true ]]; then
-            build_entries+=("$(build_entry q15-web ghcr.io/q15co/q15-web docker/web.Dockerfile linux/amd64 amd64 ubuntu-24.04)")
-            build_entries+=("$(build_entry q15-web ghcr.io/q15co/q15-web docker/web.Dockerfile linux/arm64 arm64 ubuntu-24.04-arm)")
+            build_entries+=("$(build_entry q15-web ghcr.io/q15co/q15-web containers/web.Containerfile linux/amd64 amd64 ubuntu-24.04)")
+            build_entries+=("$(build_entry q15-web ghcr.io/q15co/q15-web containers/web.Containerfile linux/arm64 arm64 ubuntu-24.04-arm)")
           fi
 
           if [[ ${#build_entries[@]} -eq 0 ]]; then
@@ -266,7 +266,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Set up Docker Buildx
+      - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
@@ -282,12 +282,15 @@ jobs:
         with:
           images: ${{ matrix.image }}
 
+      - name: Apply the container build context exclusions
+        run: cp .containerignore .dockerignore
+
       - name: Build and push image by digest
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: ${{ matrix.dockerfile }}
+          file: ${{ matrix.containerfile }}
           platforms: ${{ matrix.platform }}
           build-args: |
             Q15_BUILD_COMMIT=${{ github.sha }}
@@ -327,7 +330,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.detect-changes.outputs.publish-matrix) }}
     steps:
-      - name: Set up Docker Buildx
+      - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR
@@ -438,7 +441,7 @@ jobs:
       PROXY_IMAGE: ghcr.io/q15co/q15-proxy
       WEB_IMAGE: ghcr.io/q15co/q15-web
     steps:
-      - name: Set up Docker Buildx
+      - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GHCR

@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-func TestExecDockerfileUsesRepositoryFloorDefinition(t *testing.T) {
+func TestExecContainerfileUsesRepositoryFloorDefinition(t *testing.T) {
 	t.Parallel()
 
 	root := filepath.Join("..", "..", "..", "..")
-	sourcePath := filepath.Join(root, "docker", "exec-floor.txt")
+	sourcePath := filepath.Join(root, "containers", "exec-floor.txt")
 	source, err := os.ReadFile(sourcePath)
 	if err != nil {
 		t.Fatalf("ReadFile(%q) error = %v", sourcePath, err)
@@ -20,21 +20,21 @@ func TestExecDockerfileUsesRepositoryFloorDefinition(t *testing.T) {
 		t.Fatalf("%q is empty", sourcePath)
 	}
 
-	dockerPath := filepath.Join(root, "docker", "exec.Dockerfile")
-	raw, err := os.ReadFile(dockerPath)
+	containerfilePath := filepath.Join(root, "containers", "exec.Containerfile")
+	raw, err := os.ReadFile(containerfilePath)
 	if err != nil {
-		t.Fatalf("ReadFile(%q) error = %v", dockerPath, err)
+		t.Fatalf("ReadFile(%q) error = %v", containerfilePath, err)
 	}
-	dockerfile := string(raw)
+	containerfile := string(raw)
 	for _, want := range []string{
-		"RUN --mount=type=bind,source=docker/exec-floor.txt,target=/tmp/q15-exec-floor.txt",
+		"RUN --mount=type=bind,source=containers/exec-floor.txt,target=/tmp/q15-exec-floor.txt",
 		"done < /tmp/q15-exec-floor.txt",
 		"FLOOR_HASH=\"$(sha256sum /tmp/q15-exec-floor.txt)\"",
 		"/nix/var/nix/profiles/q15-floor/bin/readlink -f /nix/var/nix/profiles/q15-floor",
 		`[ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ]`,
 	} {
-		if !strings.Contains(dockerfile, want) {
-			t.Errorf("%q does not contain %q", dockerPath, want)
+		if !strings.Contains(containerfile, want) {
+			t.Errorf("%q does not contain %q", containerfilePath, want)
 		}
 	}
 }

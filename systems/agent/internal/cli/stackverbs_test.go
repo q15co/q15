@@ -13,15 +13,17 @@ import (
 	"github.com/q15co/q15/systems/agent/internal/command"
 )
 
-// wantUnits pins the seven services Quadlet generates for the default profile. It is written out
+// wantUnits pins the services Quadlet generates for the default profile. It is written out
 // rather than derived from the profile on purpose: the CLI's words for the stack
 // are a contract an operator types, and a rename should fail a test rather than
 // quietly change what every verb acts on.
 func wantUnits() []string {
 	return []string{
 		"q15-agent.service",
+		"q15-backend-network.service",
+		"q15-control-network.service",
 		"q15-exec.service",
-		"q15-net-network.service",
+		"q15-execution-network.service",
 		"q15-ollama.service",
 		"q15-postgres.service",
 		"q15-proxy.service",
@@ -314,7 +316,7 @@ func TestStatusReportsEveryUnitAndFailsWhenPartlyUp(t *testing.T) {
 		t.Fatalf("stdout = %q, want the stopped unit reported beside its running container", out)
 	}
 	// The network unit owns no container, and a dash is what says so.
-	if !strings.Contains(collapse(out), "q15-net-network.service active -") {
+	if !strings.Contains(collapse(out), "q15-control-network.service active -") {
 		t.Fatalf("stdout = %q, want the network row to carry no container", out)
 	}
 }

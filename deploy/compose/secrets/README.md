@@ -1,6 +1,6 @@
 # Compose Secrets
 
-This directory holds local secret material for the checked-in Compose examples.
+This directory holds local secret material for the local Compose stack.
 
 Rules:
 
@@ -10,6 +10,7 @@ Rules:
   templates.
 - Edit the local files, not the `*.example` templates.
 - The generic tracked templates are:
+  - `q15_postgres_password.example`
   - `moonshot_api_key.example`
   - `ollama_api_key.example`
   - `zai_api_key.example`

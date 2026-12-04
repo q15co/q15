@@ -2,7 +2,7 @@ SHELL := bash
 
 GO ?= go
 PODMAN_COMPOSE ?= podman-compose
-DOCKER ?= docker
+PODMAN ?= podman
 BIN_DIR ?= bin
 COMPOSE_FILE ?= compose.yaml
 COMPOSE_PROJECT_NAME ?= q15-local
@@ -54,7 +54,7 @@ build-web: ui-build
 	cd $(WEB_MOD_DIR) && $(GO) build -o ../../$(BIN_DIR)/q15-web .
 
 build-web-image:
-	$(DOCKER) build -f docker/web.Dockerfile -t q15-web:local .
+	$(PODMAN) build -f containers/web.Containerfile -t q15-web:local .
 
 test-web: project-setup
 	cd $(WEB_MOD_DIR) && CGO_ENABLED=0 $(GO) test $(TEST_FLAGS) ./...
@@ -89,7 +89,7 @@ test-history-runtime: project-setup
 
 .PHONY: test-history-postgres
 test-history-postgres: project-setup
-	./scripts/test-history-postgres.sh
+	PODMAN="$(PODMAN)" ./scripts/test-history-postgres.sh
 
 .PHONY: test-sql
 test-sql: project-setup
@@ -250,7 +250,7 @@ help:
 	@echo "  ui-e2e        Run real browser tests against the compiled PWA"
 	@echo "  ui-clean      Remove the bundle and restore dist/.gitkeep"
 	@echo "  ui-fixtures-check  Check vendored browser fixtures and generated contract types"
-	@echo "  compose-check Check the Compose and Kubernetes volume boundaries"
+	@echo "  compose-check Check the local Compose network and volume boundaries"
 	@echo "  project-setup Install or refresh the pinned repo-local tooling under ./.tools"
 	@echo "  fmt           Format tracked files (or FILES='a b' for an explicit subset)"
 	@echo "  lint          Run full-repo file checks plus repo-wide Go static analysis"
@@ -274,6 +274,5 @@ help:
 	@echo "  - FILES accepts a space-separated file list and is shared by hooks, agents, and CI"
 	@echo "  - repo-local tools live under ./.tools and are the source of truth for linting"
 	@echo "  - compose-* targets use the root ./compose.yaml local-development stack"
-	@echo "  - the image-first deployment example lives at ./deploy/compose/docker-compose.image-first.yml"
 	@echo "  - compose uses tracked YAML config examples plus ignored local secret files under ./deploy/compose"
 	@echo "  - q15-auth is the interactive bootstrap tool for generating auth.json outside the runtime containers"

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/q15co/q15/systems/agent/internal/atomicfile"
 )
@@ -35,10 +36,14 @@ type Result struct {
 	// Unchanged are the unit names already on disk with these exact contents,
 	// sorted.
 	Unchanged []string
+	// Removed are obsolete q15-generated unit files for this stack.
+	Removed []string
+	// Stale are obsolete unit files left in place for the operator to review.
+	Stale []string
 }
 
 // Changed reports whether the render had anything to do.
-func (r Result) Changed() bool { return len(r.Written) > 0 }
+func (r Result) Changed() bool { return len(r.Written) > 0 || len(r.Removed) > 0 }
 
 // Render writes the stack's units into dir, replacing only the files whose
 // contents differ. Running it twice leaves the directory byte-identical and does
@@ -67,6 +72,10 @@ func (p Profile) Render(dir string) (Result, error) {
 		result.Unchanged = append(result.Unchanged, unit.Name)
 	}
 
+	if err := p.reconcileObsoleteUnits(&result); err != nil {
+		return Result{}, err
+	}
+
 	// A render that wrote nothing has nothing to sync: syncing anyway would
 	// report a change the directory did not have.
 	if result.Changed() {
@@ -75,6 +84,46 @@ func (p Profile) Render(dir string) (Result, error) {
 		}
 	}
 	return result, nil
+}
+
+func (p Profile) reconcileObsoleteUnits(result *Result) error {
+	obsolete := []string{p.resource("net") + ".network"}
+	if !p.runsOllama() {
+		obsolete = append(obsolete, p.unitName("ollama"))
+	}
+	if !p.runsVectorStore() {
+		obsolete = append(obsolete, p.unitName("qdrant"))
+	}
+
+	for _, name := range obsolete {
+		path := filepath.Join(result.Dir, name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect obsolete unit %s: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
+			result.Stale = append(result.Stale, name)
+			continue
+		}
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read obsolete unit %s: %w", path, err)
+		}
+		header, _, _ := strings.Cut(string(contents), "\n")
+		if !strings.HasPrefix(header, "# Rendered by q15 ") ||
+			!strings.HasSuffix(header, p.unitHeaderSuffix()) {
+			result.Stale = append(result.Stale, name)
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove obsolete unit %s: %w", path, err)
+		}
+		result.Removed = append(result.Removed, name)
+	}
+	return nil
 }
 
 // writeIfChanged writes contents to path unless the file already holds exactly

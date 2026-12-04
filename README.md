@@ -24,10 +24,10 @@ what it is not, and what it does not claim to be.
 - **Two clients, one conversation.** A passkey-locked browser app with streaming chat, history and
   attachments, plus a Telegram bot. Both reach the same agent, the same transcript and the same
   memory.
-- **Credentials outside the agent.** Every outbound request goes through an egress proxy that
-  applies your policy and attaches the secrets. The agent, and therefore the model, never hold them.
-- **Execution without a shell on your host.** Commands run inside the `q15-exec` container, in a Nix
-  environment with its own package store, and reach the network only through the egress proxy.
+- **Command credentials live in the proxy.** The proxy applies your policy and attaches credentials
+  to matching requests made through it.
+- **Containerized execution.** Commands run in `q15-exec` with its own Nix store. They can reach the
+  Internet directly and use the proxy for requests that need injected credentials.
 - **A workspace that is not scratch space.** `/workspace` is a project tree that survives restarts,
   updates and redeployments. A new stack may start with it empty, and it is expected to stay
   attached.
@@ -41,32 +41,8 @@ what it is not, and what it does not claim to be.
 
 ## Install
 
-q15 installs with four commands, on a server you control.
-
-```bash
-curl -fsSL https://q15.co/install.sh | sh
-q15 init
-q15 up
-q15 status
-```
-
-| Command      | What it does                                                                   |
-| ------------ | ------------------------------------------------------------------------------ |
-| the `curl`   | One signed binary into `~/.local/bin`. No sudo, nothing installed system-wide. |
-| `q15 init`   | Names the agent, picks a model, sets the address.                              |
-| `q15 up`     | Renders the units, starts the stack, waits for health.                         |
-| `q15 status` | What runs, and what the agent can reach.                                       |
-
-`init` prints the address of the browser client: open it, create your passkey, and send a message.
-It asks for the agent's name, the address, and the model. The name and the address are the two that
-do not change afterwards; the model does.
-
-> **The installer is not built yet.** There is no `q15` binary in any release: the tickets that
-> produce it are filed and none has shipped, so those four commands do not work today. Until they
-> do, [run the published images](https://q15.co/reference/#run-it-today-end-to-end) - that page has
-> the Compose file, the volumes, the secret files and the health checks, and it is how every
-> deployment that exists was built. [docs/deployment.md](docs/deployment.md) covers the same ground
-> for a checkout of this repository, and the Development section below is the from-source route.
+Use rootless Podman Quadlet for a server and `make compose-up` for local testing. See the
+[deployment guide](docs/deployment.md) for the network layout, credentials, and updates.
 
 ## Requirements
 
@@ -77,7 +53,7 @@ FOR THIS YOU NEED
 
 AND THIS
 · Linux with systemd
-· A rootless container runtime: podman (the default) or Docker Engine
+· Rootless Podman 6.0 or later with Netavark 2.x and pasta
 · 2 GB RAM for the stack, plus room for the models you pick
 · A model provider: an Ollama API key, your own Ollama server, or any OpenAI-compatible endpoint
 · A passkey-capable authenticator, bound to a device
@@ -106,24 +82,16 @@ signature verifier has no build for them.
 
 ## How it fits together
 
-Six containers in one Compose project.
+| Service                              | What it does                                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `q15-agent`                          | Runs the agent, tools, scheduled jobs, and Telegram client.                                         |
+| `q15-exec`                           | Runs commands in a Nix environment with access to `/workspace`, `/memory`, `/media`, and `/skills`. |
+| `q15-proxy`                          | Provides the credential-injecting proxy for exec.                                                   |
+| `q15-web`                            | Serves the browser app on `127.0.0.1:8080` and talks to the agent over a Unix socket.               |
+| Postgres, Qdrant, and model services | Provide conversation storage, vector search, and local models on the agent's backend network.       |
 
-| Service      | What it does                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| `q15-proxy`  | Applies your egress policy and injects credentials into outbound requests.                       |
-| `q15-exec`   | Runs commands in an isolated Nix environment. Sees `/workspace`, `/memory`, `/media`, `/skills`. |
-| `q15-qdrant` | Stores the embedding collections.                                                                |
-| `q15-tei`    | Serves the default local embedding backend over the Compose network.                             |
-| `q15-agent`  | The agent itself: prompt assembly, tools, memory, scheduled jobs, Telegram, the bridge socket.   |
-| `q15-web`    | The browser client. Publishes only `127.0.0.1:8080`.                                             |
-
-Four of those are q15's own images, and they always carry the **same tag**: the agent and the
-browser client share a bridge protocol, so a release is one set of four images, never a mix. The
-other two are third-party images for Qdrant and for the embeddings backend.
-
-Only one port is published to the host, `127.0.0.1:8080`, and only by `q15-web`. Everything else
-talks over the Compose network. Durable state lives in eleven named volumes, and `q15-web` mounts
-none of them.
+The four q15 OCI images use the same release tag. The default local Compose stack uses the Quadlet
+network layout and includes TEI for embeddings.
 
 ## Documentation
 
@@ -144,12 +112,12 @@ The manual is [q15.co](https://q15.co). Start by what you want to do:
 
 The repository keeps its own reference next to the code:
 
-| Document                                       | Covers                                                                                             |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| [docs/architecture.md](docs/architecture.md)   | The services, the transcript and memory layout, and how the agent reports progress.                |
-| [docs/configuration.md](docs/configuration.md) | Config strategy, agent config and proxy policy, and the canonical storage contract.                |
-| [docs/deployment.md](docs/deployment.md)       | Releases and image tags, first-start inputs, the three checked-in deployment paths, and rollbacks. |
-| [AGENTS.md](AGENTS.md)                         | The working conventions for this repository, including how agent sessions are expected to behave.  |
+| Document                                       | Covers                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| [docs/architecture.md](docs/architecture.md)   | The services, the transcript and memory layout, and how the agent reports progress.               |
+| [docs/configuration.md](docs/configuration.md) | Config strategy, agent config and proxy policy, and the canonical storage contract.               |
+| [docs/deployment.md](docs/deployment.md)       | Release images, Quadlet, local Compose testing, and rollbacks.                                    |
+| [AGENTS.md](AGENTS.md)                         | The working conventions for this repository, including how agent sessions are expected to behave. |
 
 An agent-readable digest of the manual is served at [q15.co/llms.txt](https://q15.co/llms.txt), with
 the full text at [q15.co/llms-full.txt](https://q15.co/llms-full.txt).
@@ -187,14 +155,14 @@ For a local stack built from source with Podman, use `make compose-up`. See
 [docs/deployment.md](docs/deployment.md). Nix users can also `nix develop` for a convenience shell,
 and `make hooks-install` for a pre-commit hook that runs the changed-file lint.
 
-| Path       | Contents                                                              |
-| ---------- | --------------------------------------------------------------------- |
-| `systems/` | The four services: `agent`, `exec`, `proxy`, `web`.                   |
-| `libs/`    | Shared contracts: `chat-contract`, `exec-contract`, `proxy-contract`. |
-| `deploy/`  | The Compose and Kubernetes examples, and the install assets.          |
-| `docker/`  | The four Dockerfiles.                                                 |
-| `scripts/` | Build, lint, test and tool-pinning helpers, plus CI entry points.     |
-| `Makefile` | Every entry point CI uses.                                            |
+| Path          | Contents                                                              |
+| ------------- | --------------------------------------------------------------------- |
+| `systems/`    | The four services: `agent`, `exec`, `proxy`, `web`.                   |
+| `libs/`       | Shared contracts: `chat-contract`, `exec-contract`, `proxy-contract`. |
+| `deploy/`     | Local Compose configuration and install assets.                       |
+| `containers/` | The four Containerfiles.                                              |
+| `scripts/`    | Build, lint, test and tool-pinning helpers, plus CI entry points.     |
+| `Makefile`    | Every entry point CI uses.                                            |
 
 ## Contributing
 

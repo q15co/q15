@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,97 @@ func TestRenderRewritesOnlyWhatChanged(t *testing.T) {
 func TestRenderRejectsAnEmptyDirectory(t *testing.T) {
 	if _, err := testProfile().Render(""); err == nil {
 		t.Fatal("Render(\"\") error = nil, want a rejection")
+	}
+}
+
+func TestRenderUpgradesTheManagedUnitSet(t *testing.T) {
+	dir := t.TempDir()
+	local := testProfile()
+	if _, err := local.Render(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string]string{
+		"q15-net.network": local.unitHeader() +
+			"[Unit]\nDescription=q15 stack network (q15)\n\n[Network]\nNetworkName=q15-net\n",
+		"other-net.network": "[Network]\nNetworkName=other-net\n",
+		"q15-agent.container": local.unitHeader() +
+			"[Container]\nNetwork=q15-net.network\nVolume=q15_bridge:/run/q15\n",
+	}
+	for name, contents := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), unitFileMode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	hosted := hostedProfile()
+	result, err := hosted.Render(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved := []string{"q15-net.network", "q15-ollama.container", "q15-qdrant.container"}
+	if !slices.Equal(result.Removed, wantRemoved) || len(result.Stale) != 0 {
+		t.Fatalf(
+			"removed %v, stale %v, want removal of %v",
+			result.Removed,
+			result.Stale,
+			wantRemoved,
+		)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if want := append([]string{"other-net.network"}, hosted.UnitNames()...); !slices.Equal(
+		names,
+		want,
+	) {
+		t.Fatalf("directory holds %v, want %v", names, want)
+	}
+	agent, err := os.ReadFile(filepath.Join(dir, "q15-agent.container"))
+	if err != nil || bytes.Contains(agent, []byte("q15-net.network")) ||
+		!bytes.Contains(agent, []byte("Volume=q15_bridge:/run/q15\n")) {
+		t.Fatalf(
+			"upgraded agent still references the legacy network or lost its bridge volume: %v\n%s",
+			err,
+			agent,
+		)
+	}
+	repeated, err := hosted.Render(dir)
+	if err != nil || repeated.Changed() || len(repeated.Stale) != 0 {
+		t.Fatalf("repeat render = %+v, %v", repeated, err)
+	}
+}
+
+func TestRenderReportsAnUnmanagedLegacyUnit(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		dir := t.TempDir()
+		legacy := filepath.Join(dir, "q15-net.network")
+		destination := legacy
+		profile := testProfile()
+		contents := "[Network]\nNetworkName=q15-net\n"
+		if symlink {
+			destination = filepath.Join(t.TempDir(), "q15-net.network")
+			contents = profile.unitHeader() + contents
+			if err := os.Symlink(destination, legacy); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(destination, []byte(contents), unitFileMode); err != nil {
+			t.Fatal(err)
+		}
+		result, err := profile.Render(dir)
+		if err != nil || !slices.Equal(result.Stale, []string{"q15-net.network"}) ||
+			len(result.Removed) != 0 {
+			t.Fatalf("render = %+v, %v, want a stale unit report", result, err)
+		}
+		if actual, err := os.ReadFile(legacy); err != nil || string(actual) != contents {
+			t.Fatalf("legacy unit was altered: %q, %v", actual, err)
+		}
 	}
 }
 

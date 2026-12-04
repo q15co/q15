@@ -17,9 +17,7 @@ const githubAPIRule = "github-api"
 // The policy is the proxy's half of what a stack is: which secrets may be
 // substituted, where they may be substituted, and which hosts are reached
 // directly. Rendering it from the same profile as the units is what keeps the
-// two in step - the service names a bypassed request names are the names the
-// stack's network actually gives, so a renamed stack does not keep a policy
-// pointing at containers that no longer exist.
+// two in step so bypass entries use the stack's container names.
 func (p Profile) ProxyPolicy() (policy.Config, error) {
 	if err := p.Validate(); err != nil {
 		return policy.Config{}, err
@@ -28,9 +26,6 @@ func (p Profile) ProxyPolicy() (policy.Config, error) {
 	cfg := policy.Config{
 		SchemaVersion: policy.SchemaVersion,
 		Proxy: policy.Proxy{
-			// The stack's own services are reached directly. The proxy shares
-			// the stack's network with everything it serves, so a request it
-			// forwarded to a sibling would come back to itself.
 			NoProxy: []string{
 				"localhost",
 				"127.0.0.1",
