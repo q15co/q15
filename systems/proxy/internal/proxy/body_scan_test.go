@@ -239,10 +239,13 @@ func TestBodyScanRefusesIncompleteInspection(t *testing.T) {
 	client := newProxyClient(t, startBodyScanProxy(t, 0))
 	t.Cleanup(client.CloseIdleConnections)
 	deepBody := []byte("clean")
+	deepBase64, deepHex := testMarker, testMarker
 	for range maxDecodeLayers + 1 {
 		var encoded bytes.Buffer
 		writeScanFixture(t, gzip.NewWriter(&encoded), deepBody)
 		deepBody = encoded.Bytes()
+		deepBase64 = base64.StdEncoding.EncodeToString([]byte(deepBase64))
+		deepHex = hex.EncodeToString([]byte(deepHex))
 	}
 	var corrupt bytes.Buffer
 	writeScanFixture(t, gzip.NewWriter(&corrupt), []byte("clean"))
@@ -266,6 +269,14 @@ func TestBodyScanRefusesIncompleteInspection(t *testing.T) {
 			headers: http.Header{"Content-Encoding": {"gzip, gzip, gzip, gzip"}}, body: deepBody,
 		},
 		{
+			name: "four-base64-encodings", failure: "decode_depth_exceeded", coding: "base64",
+			body: []byte(deepBase64),
+		},
+		{
+			name: "four-hex-encodings", failure: "decode_depth_exceeded", coding: "hex",
+			body: []byte(deepHex),
+		},
+		{
 			name: "malformed-multipart", failure: "malformed_multipart",
 			headers: http.Header{"Content-Type": {"multipart/form-data; boundary=example"}},
 			body:    []byte("--example\r\nX-Test: part\r\n\r\nclean"),
@@ -273,6 +284,10 @@ func TestBodyScanRefusesIncompleteInspection(t *testing.T) {
 		{
 			name: "four-query-encodings", failure: "decode_depth_exceeded",
 			target: "/?value=%25252541",
+		},
+		{
+			name: "four-header-encodings", failure: "decode_depth_exceeded", coding: "percent-encoding",
+			headers: http.Header{"X-Test": {"%25252551" + testMarker[1:]}},
 		},
 		{
 			name: "websocket-upgrade", failure: "protocol_upgrade",

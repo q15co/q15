@@ -404,9 +404,10 @@ Scan refusals return `403` with the same class in the response body and `X-Q15-E
 `marker` means the request matched a configured marker, and `oversize` means the request body,
 decoded output, or request metadata exceeded its cap. `unreadable` means the proxy could not read
 the incoming body or, with markers loaded, could not complete inspection. That includes malformed
-multipart bodies, unsupported or invalid declared encodings, exhausting the decoding depth for a
-declared encoding, and protocol upgrades. Invalid UTF-8 and multipart content-type mismatches are
-logged as advisory anomalies.
+multipart bodies, unsupported or invalid declared encodings, and protocol upgrades. Reaching the
+depth limit with another recognizable encoding also causes a refusal, including percent escapes and
+base64 or hex tokens. Invalid UTF-8 and multipart content-type mismatches are logged as advisory
+anomalies.
 
 The egress decision log includes the `reason` and `location` of a block. An `inspection_failure`
 identifies the cause, and `content_coding` identifies the codec when available. A marker match adds

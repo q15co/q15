@@ -216,6 +216,14 @@ func (s *scanResult) failDecode(kind, location, coding string) {
 	}
 }
 
+func (s *scanResult) canDecode(depth int, location, coding string) bool {
+	if depth < maxDecodeLayers {
+		return true
+	}
+	s.failDecode("decode_depth_exceeded", location, coding)
+	return false
+}
+
 func (s *scanResult) flag(anomaly string) {
 	if !slices.Contains(s.anomalies, anomaly) {
 		s.anomalies = append(s.anomalies, anomaly)
@@ -260,8 +268,7 @@ func (s *scanResult) scanBody(
 		return data
 	}
 	for _, coding := range bodyCodings(headers) {
-		if depth == maxDecodeLayers {
-			s.failDecode("decode_depth_exceeded", location, coding)
+		if !s.canDecode(depth, location, coding) {
 			break
 		}
 		depth++
@@ -292,11 +299,9 @@ func (s *scanResult) scanBody(
 	switch {
 	case strings.HasPrefix(mediaType, "multipart/"):
 		switch {
-		case depth == maxDecodeLayers:
-			s.failDecode("decode_depth_exceeded", location, "")
 		case params["boundary"] == "":
 			s.failDecode("malformed_multipart", location, "")
-		default:
+		case s.canDecode(depth, location, "multipart"):
 			return s.scanMultipart(data, params["boundary"], depth+1)
 		}
 	case mediaType == "application/x-www-form-urlencoded":
@@ -441,10 +446,10 @@ func (s *scanResult) scanEscaped(data []byte, depth int, location string, form b
 		if s.reason != "" || bytes.IndexByte(data, '%') < 0 && !formPlus {
 			return data
 		}
-		if depth == maxDecodeLayers {
-			if (form || location == "path") && (formPlus || hasPercentEscape(data)) {
-				s.failDecode("decode_depth_exceeded", location, "")
-			}
+		if depth == maxDecodeLayers && !formPlus && !hasPercentEscape(data) {
+			return data
+		}
+		if !s.canDecode(depth, location, "percent-encoding") {
 			return data
 		}
 		decoded, malformed := unescapeValue(data, form && first)
@@ -497,7 +502,7 @@ func unescapeValue(data []byte, plusAsSpace bool) ([]byte, bool) {
 }
 
 func (s *scanResult) scanValue(data []byte, depth int, location string) {
-	if s.match(data, location) || depth == maxDecodeLayers || len(s.scanner.markers) == 0 {
+	if s.match(data, location) || len(s.scanner.markers) == 0 {
 		return
 	}
 	for start, end := 0, 0; end < len(data); start = end + 1 {
@@ -515,6 +520,9 @@ func (s *scanResult) scanValue(data []byte, depth int, location string) {
 		}
 		if len(hexToken)%2 == 0 && hex.DecodedLen(len(hexToken)) >= s.scanner.minimumMatch &&
 			slices.IndexFunc(hexToken, func(b byte) bool { return !isHexDigit(b) }) == -1 {
+			if !s.canDecode(depth, location, "hex") {
+				return
+			}
 			decoded := make([]byte, hex.DecodedLen(len(hexToken)))
 			_, _ = hex.Decode(decoded, hexToken)
 			s.scanValue(decoded, depth+1, location)
@@ -524,11 +532,17 @@ func (s *scanResult) scanValue(data []byte, depth int, location string) {
 		}
 		encoding := base64.RawStdEncoding
 		if bytes.ContainsAny(token, "-_") {
+			if bytes.ContainsAny(token, "+/") {
+				continue
+			}
 			encoding = base64.RawURLEncoding
 		}
 		size := encoding.DecodedLen(len(token))
 		if len(token)%4 == 1 || size < s.scanner.minimumMatch {
 			continue
+		}
+		if !s.canDecode(depth, location, "base64") {
+			return
 		}
 		decoded := make([]byte, size)
 		if n, err := encoding.Decode(decoded, token); err == nil {
