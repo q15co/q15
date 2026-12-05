@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elazarl/goproxy"
 	"github.com/q15co/q15/libs/proxy-contract/policy"
@@ -17,6 +19,9 @@ import (
 )
 
 const refusalHeader = "X-Q15-Proxy-Error"
+const egressBlockHeader = "X-Q15-Egress-Block"
+
+type clientConnKey struct{}
 
 type destination struct {
 	host string
@@ -89,12 +94,12 @@ func (s *Server) handleConnect(
 	req.Host = authority
 	for _, rule := range s.egress.Tunnel {
 		if rule.Host == target.host && rule.Port == target.port {
-			logAccess(req.Method, target, "tunnel", rule.Name)
+			logAccess(req.Context(), req.Method, target, "tunnel", rule.Name)
 			ctx.Dialer = tunnelDialer(target, rule.Name)
 			return goproxy.OkConnect, authority
 		}
 	}
-	logAccess(req.Method, target, "allow", "")
+	logAccess(req.Context(), req.Method, target, "allow", "")
 	return s.mitmAction, authority
 }
 
@@ -111,16 +116,20 @@ func connectAuthority(raw string, target destination) string {
 }
 
 type egressRequest struct {
-	trace   string
-	refused bool
+	trace       string
+	clientConn  net.Conn
+	refused     bool
+	bodyBlocked bool
 }
 
 func requestEgressState(ctx *goproxy.ProxyCtx, req *http.Request) *egressRequest {
 	state := &egressRequest{}
 	if connect, ok := ctx.UserData.(*egressRequest); ok {
 		state.trace = connect.trace
+		state.clientConn = connect.clientConn
 	} else {
 		state.trace = proxytrace.FromAuthorization(req.Header.Get("Proxy-Authorization"))
+		state.clientConn, _ = req.Context().Value(clientConnKey{}).(net.Conn)
 	}
 	req.Header.Del("Proxy-Authorization")
 	ctx.UserData = state
@@ -133,7 +142,7 @@ func (s *Server) refuse(
 	target destination,
 	rule string,
 ) *http.Response {
-	logAccess(req.Method, target, "deny", rule)
+	logAccess(req.Context(), req.Method, target, "deny", rule)
 	state.refused = true
 	if state.trace != "" {
 		s.refusals.record(state.trace, &proxypb.Refusal{
@@ -151,6 +160,26 @@ func (s *Server) refuse(
 	return resp
 }
 
+func blockScannedRequest(req *http.Request, state *egressRequest, scan scanResult) *http.Response {
+	state.bodyBlocked = true
+	resp := proxyResponse(
+		req,
+		http.StatusForbidden,
+		"q15-proxy blocked the request: "+scan.reason+"\n",
+	)
+	resp.Header.Set(egressBlockHeader, scan.reason)
+	if scan.bodyIncomplete {
+		resp.Close = true
+		resp.Header.Set("Connection", "close")
+		if state.clientConn != nil {
+			// The MITM handler closes the original body after writing the response.
+			// Stop that close from draining an unbounded upload from the socket.
+			_ = state.clientConn.SetReadDeadline(time.Now())
+		}
+	}
+	return resp
+}
+
 func invalidDestination(req *http.Request) *http.Response {
 	slog.Warn("proxy request rejected", "method", req.Method, "reason", "invalid_destination")
 	return proxyResponse(req, http.StatusBadRequest, "q15-proxy received an invalid destination\n")
@@ -164,9 +193,25 @@ func proxyResponse(req *http.Request, status int, body string) *http.Response {
 	return resp
 }
 
-func logAccess(method string, target destination, action, rule string) {
-	slog.Info("proxy egress decision", "method", method, "host", target.host, "port", target.port,
-		"action", action, "rule", rule)
+func logAccess(
+	ctx context.Context,
+	method string,
+	target destination,
+	action, rule string,
+	details ...slog.Attr,
+) {
+	attrs := []slog.Attr{
+		slog.String(
+			"method",
+			method,
+		), slog.String("host", target.host), slog.Int("port", int(target.port)),
+		slog.String("action", action), slog.String("rule", rule),
+	}
+	slog.LogAttrs(
+		ctx,
+		slog.LevelInfo,
+		"proxy egress decision",
+		append(attrs, details...)...)
 }
 
 func roundTripUpstream(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response, error) {

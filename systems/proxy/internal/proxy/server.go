@@ -43,6 +43,7 @@ type Server struct {
 	secretValues  map[string]string
 	mitmAction    *goproxy.ConnectAction
 	egress        policy.Egress
+	bodyScanner   bodyScanner
 	refusals      refusalHistory
 }
 
@@ -56,6 +57,10 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	egress, err := cfg.Egress.Normalize()
 	if err != nil {
 		return nil, fmt.Errorf("compile egress rules: %w", err)
+	}
+	bodyScanner, err := newBodyScanner(egress)
+	if err != nil {
+		return nil, err
 	}
 	ca, err := loadOrCreateCA(cfg.StateDir)
 	if err != nil {
@@ -89,6 +94,9 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
+		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
+			return context.WithValue(ctx, clientConnKey{}, conn)
+		},
 	}
 
 	s := &Server{
@@ -99,6 +107,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		compiledRules: compiledRules,
 		secretValues:  maps.Clone(cfg.SecretValues),
 		egress:        egress,
+		bodyScanner:   bodyScanner,
 		mitmAction: &goproxy.ConnectAction{
 			Action:    goproxy.ConnectMitm,
 			TLSConfig: goproxy.TLSConfigFromCA(&ca.TLSCert),
@@ -242,9 +251,6 @@ func (s *Server) handleRequest(
 	if rule := s.denyRule(target); rule != "" {
 		return req, s.refuse(req, state, target, rule)
 	}
-	logAccess(req.Method, target, "allow", "")
-	ctx.RoundTripper = goproxy.RoundTripperFunc(roundTripUpstream)
-
 	for _, rule := range s.compiledRules {
 		if !rule.matchesRequest(req) {
 			continue
@@ -258,6 +264,17 @@ func (s *Server) handleRequest(
 			)
 		}
 	}
+	scan := s.bodyScanner.scan(req)
+	if scan.reason != "" {
+		method := req.Method
+		if scan.location == "method" {
+			method = "[redacted]"
+		}
+		logAccess(req.Context(), method, target, "deny", "", scan.logAttrs()...)
+		return req, blockScannedRequest(req, state, scan)
+	}
+	logAccess(req.Context(), req.Method, target, "allow", "", scan.logAttrs()...)
+	ctx.RoundTripper = goproxy.RoundTripperFunc(roundTripUpstream)
 	return req, nil
 }
 
@@ -268,8 +285,12 @@ func (s *Server) handleResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *htt
 	for _, key := range []string{"Authorization", "Proxy-Authorization", "X-Api-Key"} {
 		resp.Header.Del(key)
 	}
-	if state, _ := ctx.UserData.(*egressRequest); state == nil || !state.refused {
+	state, _ := ctx.UserData.(*egressRequest)
+	if state == nil || !state.refused {
 		resp.Header.Del(refusalHeader)
+	}
+	if state == nil || !state.bodyBlocked {
+		resp.Header.Del(egressBlockHeader)
 	}
 	return resp
 }

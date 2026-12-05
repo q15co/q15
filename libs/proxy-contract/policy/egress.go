@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"regexp"
@@ -12,10 +13,12 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// Egress describes explicit destinations to deny or tunnel. Other traffic is allowed.
+// Egress configures destination rules and outbound request scanning.
 type Egress struct {
-	Deny   []DenyRule   `yaml:"deny,omitempty"`
-	Tunnel []TunnelRule `yaml:"tunnel,omitempty"`
+	Deny         []DenyRule   `yaml:"deny,omitempty"`
+	Tunnel       []TunnelRule `yaml:"tunnel,omitempty"`
+	MarkersFile  string       `yaml:"markers_file,omitempty"`
+	MaxBodyBytes int64        `yaml:"max_body_bytes,omitempty"`
 }
 
 // DenyRule matches HTTP requests and CONNECT destinations.
@@ -38,9 +41,15 @@ var (
 	dnsLabelRE   = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$`)
 )
 
-// Normalize validates and canonicalizes the destination rules for matching.
+// Normalize validates the scan settings and canonicalizes the destination rules.
 func (e Egress) Normalize() (Egress, error) {
-	var normalized Egress
+	if e.MaxBodyBytes < 0 || e.MaxBodyBytes == math.MaxInt64 {
+		return Egress{}, fmt.Errorf(
+			"egress.max_body_bytes must be zero or a positive byte count below %d",
+			int64(math.MaxInt64),
+		)
+	}
+	normalized := Egress{MarkersFile: e.MarkersFile, MaxBodyBytes: e.MaxBodyBytes}
 	names := make(map[string]struct{}, len(e.Deny)+len(e.Tunnel))
 	for i, rule := range e.Deny {
 		rule, err := normalizeDenyRule(rule)
