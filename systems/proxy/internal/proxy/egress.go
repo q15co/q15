@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -93,12 +94,12 @@ func (s *Server) handleConnect(
 	req.Host = authority
 	for _, rule := range s.egress.Tunnel {
 		if rule.Host == target.host && rule.Port == target.port {
-			logAccess(req, target, "tunnel", rule.Name)
+			logAccess(req.Context(), req.Method, target, "tunnel", rule.Name)
 			ctx.Dialer = tunnelDialer(target, rule.Name)
 			return goproxy.OkConnect, authority
 		}
 	}
-	logAccess(req, target, "allow", "")
+	logAccess(req.Context(), req.Method, target, "allow", "")
 	return s.mitmAction, authority
 }
 
@@ -141,7 +142,7 @@ func (s *Server) refuse(
 	target destination,
 	rule string,
 ) *http.Response {
-	logAccess(req, target, "deny", rule)
+	logAccess(req.Context(), req.Method, target, "deny", rule)
 	state.refused = true
 	if state.trace != "" {
 		s.refusals.record(state.trace, &proxypb.Refusal{
@@ -192,16 +193,22 @@ func proxyResponse(req *http.Request, status int, body string) *http.Response {
 	return resp
 }
 
-func logAccess(req *http.Request, target destination, action, rule string, details ...slog.Attr) {
+func logAccess(
+	ctx context.Context,
+	method string,
+	target destination,
+	action, rule string,
+	details ...slog.Attr,
+) {
 	attrs := []slog.Attr{
 		slog.String(
 			"method",
-			req.Method,
+			method,
 		), slog.String("host", target.host), slog.Int("port", int(target.port)),
 		slog.String("action", action), slog.String("rule", rule),
 	}
 	slog.LogAttrs(
-		req.Context(),
+		ctx,
 		slog.LevelInfo,
 		"proxy egress decision",
 		append(attrs, details...)...)

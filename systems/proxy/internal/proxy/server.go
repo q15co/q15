@@ -266,10 +266,14 @@ func (s *Server) handleRequest(
 	}
 	scan := s.bodyScanner.scan(req)
 	if scan.reason != "" {
-		logAccess(req, target, "deny", "", scan.logAttrs()...)
+		method := req.Method
+		if scan.location == "method" {
+			method = "[redacted]"
+		}
+		logAccess(req.Context(), method, target, "deny", "", scan.logAttrs()...)
 		return req, blockScannedRequest(req, state, scan)
 	}
-	logAccess(req, target, "allow", "", scan.logAttrs()...)
+	logAccess(req.Context(), req.Method, target, "allow", "", scan.logAttrs()...)
 	ctx.RoundTripper = goproxy.RoundTripperFunc(roundTripUpstream)
 	return req, nil
 }

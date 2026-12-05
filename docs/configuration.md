@@ -381,9 +381,8 @@ with a name, `match_hosts`, and optional `ports`. Rules apply to HTTP and CONNEC
 Each `egress.tunnel` entry names one exact `host`, one `port`, and a `reason`. A matching CONNECT
 opens a raw TCP tunnel and logs its duration and byte counts. A matching deny rule takes precedence.
 The proxy inspects other CONNECT traffic as HTTP over TLS. Raw tunnels are trusted exceptions to
-request scanning. With markers loaded, the proxy refuses HTTP protocol upgrades, including WebSocket
-handshakes. Policy refusals return `403` with `X-Q15-Proxy-Error: destination_denied` and identify
-the matching rule.
+request scanning. Destination policy refusals return `403` with
+`X-Q15-Proxy-Error: destination_denied` and identify the matching rule.
 
 Set `egress.markers_file` to a file readable by `q15-proxy` at startup. Put one marker per line.
 Blank lines and lines whose first non-whitespace character is `#` are ignored. Matching is exact and
@@ -391,9 +390,10 @@ case-sensitive, including any leading or trailing spaces on marker lines. The fi
 the path is set and the file cannot be read, the proxy fails to start. The default `egress: {}`
 applies the body cap with an empty marker set.
 
-After applying request rules, the proxy scans request bodies, URL paths and query strings, headers,
-and trailers for markers, including rule-injected values. It recognizes gzip, deflate, Brotli,
-percent encoding, base64, hex, and multipart headers and payloads.
+After applying request rules, the proxy scans request methods, bodies, URL paths and query strings,
+headers, and trailers for markers, including rule-injected values. It recognizes gzip, deflate,
+Brotli, percent encoding, base64, hex, and multipart headers and payloads. Upgrade handshakes go
+through the same scan before forwarding, and post-upgrade traffic is relayed outside the scan.
 
 The scan has a fixed limit of three layers along each chain of nested encodings. Each decoding step
 and each multipart envelope consumes one layer. A gzipped multipart upload uses two layers before
@@ -403,18 +403,18 @@ the nesting in the request.
 Response bodies stream through the proxy. `egress.max_body_bytes` defaults to 32 MiB (33,554,432
 bytes). It bounds the incoming body, cumulative output from declared codecs, and combined decoded
 multipart payload. An upload larger than the cap fails, and the operator can raise the cap if a
-workflow needs it. The scan limits parsed request metadata to 1 MiB across the URL path, query,
-host, headers, and trailers.
+workflow needs it. The scan limits parsed request metadata to 1 MiB across the method, URL path,
+query, host, headers, and trailers.
 
 Scan refusals return `403` with the same class in the response body and `X-Q15-Egress-Block`.
 `marker` means the request matched a configured marker, and `oversize` means the request body,
 decoded output, or request metadata exceeded its cap. `unreadable` means the proxy could not read
 the incoming body or, with markers loaded, could not complete inspection. That includes malformed
-multipart bodies, unsupported or invalid declared encodings, and protocol upgrades. Reaching the
-depth limit with another recognizable encoding also causes a refusal, including percent escapes and
-base64 or hex tokens. At that depth, a long identifier that resembles an encoded token can trigger
-the same refusal. Invalid UTF-8 and multipart content-type mismatches are logged as advisory
-anomalies.
+multipart bodies and unsupported or invalid declared encodings. Reaching the depth limit with
+another recognizable encoding also causes a refusal, including percent escapes and base64 or hex
+tokens. At that depth, a long identifier that resembles an encoded token can trigger the same
+refusal. Invalid UTF-8, multipart content-type mismatches, and upgrade requests (`protocol_upgrade`)
+are logged as advisory anomalies.
 
 The egress decision log includes the `reason` and `location` of a block. An `inspection_failure`
 identifies the cause, and `content_coding` identifies the codec when available. A marker match adds

@@ -289,10 +289,6 @@ func TestBodyScanRefusesIncompleteInspection(t *testing.T) {
 			name: "four-header-encodings", failure: "decode_depth_exceeded", coding: "percent-encoding",
 			headers: http.Header{"X-Test": {"%25252551" + testMarker[1:]}},
 		},
-		{
-			name: "websocket-upgrade", failure: "protocol_upgrade",
-			headers: http.Header{"Connection": {"keep-alive, Upgrade"}, "Upgrade": {"websocket"}},
-		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := newScanRequest(t, upstream.URL+tt.target, bytes.NewReader(tt.body))
@@ -313,6 +309,78 @@ func TestBodyScanRefusesIncompleteInspection(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+func TestBodyScanScansWebSocketHandshake(t *testing.T) {
+	const key = "dGhlIHNhbXBsZSBub25jZQ=="
+	const accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+	log := captureScanLog(t)
+	var requests atomic.Int32
+	upstream := httptest.NewTLSServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			if r.Method != http.MethodGet || r.Header.Get("Upgrade") != "websocket" ||
+				r.Header.Get("Sec-WebSocket-Key") != key {
+				t.Errorf("upstream received an invalid WebSocket handshake")
+			}
+			w.Header().Set("Connection", "Upgrade")
+			w.Header().Set("Upgrade", "websocket")
+			w.Header().Set("Sec-WebSocket-Accept", accept)
+			w.WriteHeader(http.StatusSwitchingProtocols)
+		}),
+	)
+	t.Cleanup(upstream.Close)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = upstream.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	client := newMITMProxyClient(t, startBodyScanProxy(t, 0))
+	t.Cleanup(client.CloseIdleConnections)
+	handshake, err := http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handshake.Header.Set("Connection", "keep-alive, Upgrade")
+	handshake.Header.Set("Upgrade", "websocket")
+	handshake.Header.Set("Sec-WebSocket-Key", key)
+	handshake.Header.Set("Sec-WebSocket-Version", "13")
+	t.Run("forwarded-with-advisory", func(t *testing.T) {
+		resp, err := client.Do(handshake.Clone(t.Context()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusSwitchingProtocols ||
+			resp.Header.Get("Sec-WebSocket-Accept") != accept ||
+			resp.Header.Get(egressBlockHeader) != "" {
+			t.Fatalf("clean handshake got %s, headers %v", resp.Status, resp.Header)
+		}
+		if !strings.Contains(
+			log.take(),
+			`"action":"allow","rule":"","anomalies":["protocol_upgrade"]`,
+		) {
+			t.Fatal("allowed handshake missing advisory protocol_upgrade anomaly")
+		}
+	})
+	t.Run("marker-in-header", func(t *testing.T) {
+		req := handshake.Clone(t.Context())
+		req.Header.Set("X-Test", testMarker)
+		assertScanBlock(t, client, req, blockMarker)
+		if !strings.Contains(log.take(), `"reason":"marker","location":"header"`) {
+			t.Fatal("egress decision missing handshake header match")
+		}
+	})
+	t.Run("marker-in-method", func(t *testing.T) {
+		req := handshake.Clone(t.Context())
+		req.Method = testMarker
+		assertScanBlock(t, client, req, blockMarker)
+		entry := log.take()
+		if !strings.Contains(entry, `"location":"method"`) || strings.Contains(entry, testMarker) {
+			t.Fatal("egress decision must identify the method match without logging its value")
+		}
+	})
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("upstream received %d handshakes, want the one clean handshake", got)
 	}
 }
 

@@ -34,6 +34,7 @@ const (
 	anomalyUTF8         = "invalid_utf8"
 	anomalyDecode       = "decode_failed"
 	anomalyPartType     = "multipart_content_type_mismatch"
+	anomalyUpgrade      = "protocol_upgrade"
 )
 
 type bodyScanner struct {
@@ -94,6 +95,9 @@ type inspectionFailure struct {
 
 func (s bodyScanner) scan(req *http.Request) scanResult {
 	scan := scanResult{scanner: s, decodedRemaining: s.maxBodyBytes}
+	if requestsProtocolUpgrade(req.Header) {
+		scan.flag(anomalyUpgrade)
+	}
 	hasBody := req.Body != nil && req.Body != http.NoBody
 	var body []byte
 	if hasBody {
@@ -124,6 +128,7 @@ func (s bodyScanner) scan(req *http.Request) scanResult {
 		scan.reason, scan.location = blockOversize, "request_metadata"
 		return scan
 	}
+	scan.match([]byte(req.Method), "method")
 	if hasBody {
 		scan.scanBody(body, req.Header, 0, "body")
 	}
@@ -132,20 +137,24 @@ func (s bodyScanner) scan(req *http.Request) scanResult {
 	scan.scanValue([]byte(req.Host), 0, "header")
 	scan.scanHeaders(req.Header, 0, "header")
 	scan.scanHeaders(req.Trailer, 0, "trailer")
-	if scan.reason == "" && len(s.markers) != 0 {
-		if scan.inspection.kind == "" && requestsProtocolUpgrade(req.Header) {
-			scan.inspection = inspectionFailure{kind: "protocol_upgrade", location: "header"}
-		}
-		if scan.inspection.kind != "" {
-			scan.reason, scan.location = blockUnreadable, scan.inspection.location
-		}
+	if scan.reason == "" && len(s.markers) != 0 && scan.inspection.kind != "" {
+		scan.reason, scan.location = blockUnreadable, scan.inspection.location
 	}
 	return scan
 }
 
 func requestMetadataFits(req *http.Request) bool {
-	remaining := http.DefaultMaxHeaderBytes - len(req.Host) - len(req.URL.RawQuery) -
-		max(len(req.URL.Path), len(req.URL.RawPath))
+	remaining := http.DefaultMaxHeaderBytes - len(
+		req.Method,
+	) - len(
+		req.Host,
+	) - len(
+		req.URL.RawQuery,
+	) -
+		max(
+			len(req.URL.Path),
+			len(req.URL.RawPath),
+		)
 	for _, headers := range []http.Header{req.Header, req.Trailer} {
 		for name, values := range headers {
 			remaining -= len(name)
