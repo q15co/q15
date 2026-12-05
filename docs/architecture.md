@@ -15,10 +15,10 @@ progress back to a chat.
   containers.
 
 Each stack runs one agent, executor, credential proxy, and web service on rootless Podman. Agent and
-exec share the control bridge. Exec and proxy share the execution bridge and each can reach external
-services. The agent reaches Postgres and its local model and vector services on the backend bridge.
-Web reaches the agent over a Unix socket. See
-[deployment topology](deployment.md#rootless-podman-quadlet-stack).
+exec share the internal control bridge. Exec and proxy share the internal execution bridge, while
+proxy reaches external services through the dedicated egress bridge. The agent reaches Postgres and
+its local model and vector services on the backend bridge. Web reaches the agent over a Unix socket.
+See [deployment topology](deployment.md#rootless-podman-quadlet-stack).
 
 `/workspace` is not ephemeral scratch space. For each stack it is stack-owned, persistent, and
 long-lived state that carries the durable project tree and working files over time. A newly created

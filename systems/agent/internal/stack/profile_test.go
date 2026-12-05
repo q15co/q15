@@ -394,6 +394,7 @@ func TestHostedProfileRendersNoModelContainers(t *testing.T) {
 		"q15-agent.container",
 		"q15-backend.network",
 		"q15-control.network",
+		"q15-egress.network",
 		"q15-exec.container",
 		"q15-execution.network",
 		"q15-postgres.container",

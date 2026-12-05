@@ -293,6 +293,8 @@ func renderRuntimeEnvironmentPrompt(
 				"- Proxy-mediated exec env injection is enabled (policy revision: %s).",
 				revision,
 			),
+			"- Exec has no direct network route or external DNS; outbound HTTP(S) goes through `HTTP_PROXY`/`HTTPS_PROXY` (`http://q15-proxy:18080`). Tools that honour proxy env vars (`curl`, `git`, `gh`, `node` with `NODE_USE_ENV_PROXY=1`, `npm`, `nix`) work automatically.",
+			"- For non-HTTP TCP tools that ignore proxy env vars, tunnel through the proxy with `socat` (`socat TCP-LISTEN:<localport>,bind=127.0.0.1,reuseaddr,fork PROXY:q15-proxy:<host>:<port>,proxyport=18080`), connect to `127.0.0.1:<localport>`, and stop `socat` afterwards. TLS clients that ignore standard CA env vars can read the combined CA bundle at `$CURL_CA_BUNDLE` (or `$SSL_CERT_FILE`).",
 		)
 	}
 	lines = append(

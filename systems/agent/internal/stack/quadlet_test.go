@@ -196,6 +196,7 @@ func TestUnitsCoverTheStackAndCarryItsName(t *testing.T) {
 		"q15-agent.container",
 		"q15-backend.network",
 		"q15-control.network",
+		"q15-egress.network",
 		"q15-exec.container",
 		"q15-execution.network",
 		"q15-ollama.container",
@@ -238,10 +239,11 @@ func TestUnitsCoverTheStackAndCarryItsName(t *testing.T) {
 
 func TestQuadletNetworkTopology(t *testing.T) {
 	units := rendered(t, testProfile())
-	for name, options := range map[string][]string{
-		"q15-backend":   {"isolate=strict"},
-		"q15-control":   {"isolate=strict", "no_default_route=true"},
-		"q15-execution": {"isolate=strict"},
+	for name, wantInternal := range map[string]bool{
+		"q15-backend":   false,
+		"q15-egress":    false,
+		"q15-control":   true,
+		"q15-execution": true,
 	} {
 		unit := units[name+".network"]
 		if got := single(t, unit, "NetworkName"); got != name {
@@ -250,15 +252,19 @@ func TestQuadletNetworkTopology(t *testing.T) {
 		if got := single(t, unit, "Driver"); got != "bridge" {
 			t.Errorf("%s: Driver = %q, want bridge", name, got)
 		}
-		if got := unit["Options"]; !slices.Equal(got, options) {
-			t.Errorf("%s: Options = %v, want %v", name, got, options)
+		if got := unit["Options"]; !slices.Equal(got, []string{"isolate=strict"}) {
+			t.Errorf("%s: Options = %v, want [isolate=strict]", name, got)
+		}
+		gotInternal := slices.Equal(unit["Internal"], []string{"true"})
+		if gotInternal != wantInternal {
+			t.Errorf("%s: Internal = %v, want %t", name, unit["Internal"], wantInternal)
 		}
 	}
 
 	for service, networks := range map[string][]string{
 		"agent":    {"q15-backend.network", "q15-control.network"},
 		"exec":     {"q15-execution.network", "q15-control.network"},
-		"proxy":    {"q15-execution.network"},
+		"proxy":    {"q15-execution.network", "q15-egress.network"},
 		"postgres": {"q15-backend.network"},
 		"qdrant":   {"q15-backend.network"},
 		"ollama":   {"q15-backend.network"},
@@ -266,6 +272,16 @@ func TestQuadletNetworkTopology(t *testing.T) {
 	} {
 		if got := units["q15-"+service+".container"]["Network"]; !slices.Equal(got, networks) {
 			t.Errorf("%s: Network = %v, want %v", service, got, networks)
+		}
+	}
+
+	for service, sysctls := range map[string][]string{
+		"agent": {"net.ipv4.ip_forward=0", "net.ipv6.conf.all.forwarding=0"},
+		"proxy": {"net.ipv4.ip_forward=0", "net.ipv6.conf.all.forwarding=0"},
+		"exec":  {"net.ipv4.ip_forward=0", "net.ipv6.conf.all.disable_ipv6=1"},
+	} {
+		if got := units["q15-"+service+".container"]["Sysctl"]; !slices.Equal(got, sysctls) {
+			t.Errorf("%s: Sysctl = %v, want %v", service, got, sysctls)
 		}
 	}
 }

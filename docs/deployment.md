@@ -77,16 +77,22 @@ The Quadlet stack requires Linux with a systemd user manager, Podman 6.0 or late
 a pasta build that supports `--splice-only`. Use `podman version` and `podman info` to check the
 installed versions and backend.
 
-| Network             | Services                                                  | Routing                                                 |
-| ------------------- | --------------------------------------------------------- | ------------------------------------------------------- |
-| `<stack>-backend`   | Agent, Postgres, and any local Qdrant and Ollama services | Default route for agent and its data services           |
-| `<stack>-execution` | Exec and proxy                                            | Default route for exec and proxy                        |
-| `<stack>-control`   | Agent and exec                                            | Shared gRPC link with no default route                  |
-| pasta splice-only   | Web                                                       | HTTP published on `127.0.0.1` with no outbound IP route |
+| Network             | Services                                                  | Routing                                                  |
+| ------------------- | --------------------------------------------------------- | -------------------------------------------------------- |
+| `<stack>-backend`   | Agent, Postgres, and any local Qdrant and Ollama services | Default route for agent and its data services            |
+| `<stack>-egress`    | Proxy                                                     | Default route for proxy outbound traffic                 |
+| `<stack>-execution` | Exec and proxy                                            | Internal bridge (`Internal=true`); container DNS only    |
+| `<stack>-control`   | Agent and exec                                            | Internal bridge (`Internal=true`) for agent-to-exec gRPC |
+| pasta splice-only   | Web                                                       | HTTP published on `127.0.0.1` with no outbound IP route  |
 
 Each bridge uses Netavark's
 [strict isolation mode](https://docs.podman.io/en/v6.0.2/markdown/podman-network-create.1.html#opt-o-option).
-Exec can use the credential-injecting proxy or make direct outbound connections. Web uses
+Because both `<stack>-execution` and `<stack>-control` are internal bridges, `q15-exec` has no
+default route and no external DNS forwarding; outbound requests from `q15-exec` traverse
+`q15-proxy`, which exits through `<stack>-egress`. `q15-exec` verifies at startup that its network
+namespace has no default route and refuses to start otherwise. Dual-homed containers (`q15-proxy`,
+`q15-agent`) disable IP forwarding (`net.ipv4.ip_forward=0`, `net.ipv6.conf.all.forwarding=0`), and
+`q15-exec` disables IPv6 (`net.ipv6.conf.all.disable_ipv6=1`). Web uses
 `Network=pasta:--splice-only` for its loopback HTTP publication and connects to the agent over the
 Unix socket in the read-only bridge volume. Splice-only mode leaves web with only a loopback
 interface. See the [pasta manual](https://passt.top/builds/latest/web/passt.1.html).

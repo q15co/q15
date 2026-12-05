@@ -9,7 +9,10 @@ services:
     build:
       context: .
       dockerfile: containers/proxy.Containerfile
-    networks: [execution]
+    networks: [execution, egress]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv6.conf.all.forwarding: "0"
     restart: unless-stopped
     init: true
     healthcheck:
@@ -42,6 +45,9 @@ services:
       context: .
       dockerfile: containers/exec.Containerfile
     networks: [execution, control]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv6.conf.all.disable_ipv6: "1"
     restart: unless-stopped
     init: true
     depends_on:
@@ -162,6 +168,9 @@ services:
         Q15_BUILD_COMMIT: ${Q15_BUILD_COMMIT:-unknown}
         Q15_BUILD_MODIFIED: ${Q15_BUILD_MODIFIED:-unknown}
     networks: [backend, control]
+    sysctls:
+      net.ipv4.ip_forward: "0"
+      net.ipv6.conf.all.forwarding: "0"
     restart: unless-stopped
     init: true
     group_add: ["1000"]
@@ -285,15 +294,20 @@ networks:
     driver: bridge
     driver_opts:
       isolate: strict
+  egress:
+    driver: bridge
+    driver_opts:
+      isolate: strict
   execution:
     driver: bridge
+    internal: true
     driver_opts:
       isolate: strict
   control:
     driver: bridge
+    internal: true
     driver_opts:
       isolate: strict
-      no_default_route: "true"
 
 volumes:
   q15_postgres_data:

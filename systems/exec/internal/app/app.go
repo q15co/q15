@@ -35,10 +35,11 @@ func Run(args []string) error {
 	defer cancel()
 
 	return Serve(ctx, Settings{
-		ListenAddr:        defaultListenAddr,
-		ServiceVersion:    defaultVersion,
-		ProxyAdminAddress: defaultProxyAdminAddr,
-		Executor:          service.NixShellExecutor{},
+		ListenAddr:             defaultListenAddr,
+		ServiceVersion:         defaultVersion,
+		ProxyAdminAddress:      defaultProxyAdminAddr,
+		Executor:               service.NixShellExecutor{},
+		RequireIsolatedNetwork: true,
 	})
 }
 
@@ -51,10 +52,11 @@ func validateArgs(args []string) error {
 
 // Settings configures one gRPC server process.
 type Settings struct {
-	ListenAddr        string
-	ServiceVersion    string
-	ProxyAdminAddress string
-	Executor          service.Executor
+	ListenAddr             string
+	ServiceVersion         string
+	ProxyAdminAddress      string
+	Executor               service.Executor
+	RequireIsolatedNetwork bool
 }
 
 // Serve starts the gRPC service and blocks until the context is canceled.
@@ -62,6 +64,16 @@ func Serve(ctx context.Context, cfg Settings) error {
 	cfg.ListenAddr = strings.TrimSpace(cfg.ListenAddr)
 	if cfg.ListenAddr == "" {
 		return errors.New("listen address is required")
+	}
+	if cfg.RequireIsolatedNetwork {
+		if strings.TrimSpace(cfg.ProxyAdminAddress) == "" {
+			return errors.New(
+				"proxy admin address is required when isolated network mode is enabled",
+			)
+		}
+		if err := verifyIsolatedNetwork(defaultIPv4RoutePath, defaultIPv6RoutePath); err != nil {
+			return err
+		}
 	}
 	if cfg.Executor == nil {
 		cfg.Executor = service.NixShellExecutor{}
