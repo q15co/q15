@@ -208,7 +208,6 @@ func (p Profile) containers() []container {
 			},
 			hostMounts: []mount{
 				p.hostPath("proxy-policy.yaml", proxyPolicyTarget).readOnlyMount(),
-				p.hostPath("markers.txt", proxyMarkersTarget).readOnlyMount(),
 			},
 			secrets: []string{githubTokenFile},
 		},

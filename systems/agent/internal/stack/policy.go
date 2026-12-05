@@ -22,7 +22,7 @@ func (p Profile) ProxyPolicy() (policy.Config, error) {
 
 	cfg := policy.Config{
 		SchemaVersion: policy.SchemaVersion,
-		Egress:        &policy.Egress{MarkersFile: proxyMarkersTarget},
+		Egress:        &policy.Egress{},
 		Proxy: policy.Proxy{
 			NoProxy: []string{
 				"localhost",

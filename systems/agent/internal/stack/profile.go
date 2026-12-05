@@ -95,12 +95,11 @@ const (
 	// provider that needs one, and the default profile declares a local ollama,
 	// which needs none. Preparing a credential nothing reads is how an operator
 	// ends up asking why their stack is waiting for somebody else's key.
-	secretsDirTarget   = "/run/secrets"
-	agentConfigTarget  = "/etc/q15/agent/config.yaml"
-	authDirTarget      = "/etc/q15/auth"
-	proxyPolicyTarget  = "/etc/q15/proxy/policy.yaml"
-	proxyMarkersTarget = "/etc/q15/proxy/markers.txt"
-	githubTokenFile    = "github_token"
+	secretsDirTarget  = "/run/secrets"
+	agentConfigTarget = "/etc/q15/agent/config.yaml"
+	authDirTarget     = "/etc/q15/auth"
+	proxyPolicyTarget = "/etc/q15/proxy/policy.yaml"
+	githubTokenFile   = "github_token"
 
 	// maxResourceName bounds the name derived from the agent's name. Systemd
 	// unit names are not the constraint; a name that stays readable as a unit, a

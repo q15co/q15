@@ -537,6 +537,18 @@ func TestBodyScanStreamsLargeResponses(t *testing.T) {
 	t.Logf("streamed %d bytes with %d bytes allocated during the transfer", size, allocated)
 }
 
+func TestBodyScanLogsWhenMarkerFileIsOmitted(t *testing.T) {
+	log := captureScanLog(t)
+	if _, err := startTestProxy(t.Context(), t, Config{}); err != nil {
+		t.Fatal(err)
+	}
+	entry := log.take()
+	if !strings.Contains(entry, `"msg":"no egress marker file configured"`) ||
+		strings.Contains(entry, `"markers_file":`) {
+		t.Fatalf("unexpected marker startup log: %s", entry)
+	}
+}
+
 func TestBodyScanLogsEmptyMarkerFileAtStartup(t *testing.T) {
 	log := captureScanLog(t)
 	path := filepath.Join(t.TempDir(), "markers.txt")
