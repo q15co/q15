@@ -68,6 +68,31 @@ func TestQuadletGenerator(t *testing.T) {
 				) {
 					t.Errorf("%s networks = %v, want %v", c.service, got, want)
 				}
+				var wantSysctls []string
+				for _, sysctl := range c.sysctls {
+					wantSysctls = append(wantSysctls, sysctl[0]+"="+sysctl[1])
+				}
+				if got := commandOptions(single(t, unit, "ExecStart"), "--sysctl"); !slices.Equal(
+					got,
+					wantSysctls,
+				) {
+					t.Errorf("%s sysctls = %v, want %v", c.service, got, wantSysctls)
+				}
+			}
+			for _, network := range bridgeNetworks {
+				unit := generated[profile.resource(string(network))+"-network.service"]
+				start := single(t, unit, "ExecStart")
+				wantInternal := network == executionNetwork || network == controlNetwork
+				gotInternal := slices.Contains(strings.Fields(start), "--internal")
+				if gotInternal != wantInternal {
+					t.Errorf(
+						"%s --internal = %t, want %t (%s)",
+						network,
+						gotInternal,
+						wantInternal,
+						start,
+					)
+				}
 			}
 		})
 	}

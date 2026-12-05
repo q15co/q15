@@ -66,6 +66,50 @@ for address in ("169.254.1.2", "192.0.2.1", "2001:db8::1"):
             raise RuntimeError(f"expected no route to {address}, got {err}") from err
 `
 
+const execEgressProbe = `
+import errno, socket
+
+with open("/proc/net/route") as fh:
+    for line in fh.readlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 2 and fields[1] == "00000000":
+            raise RuntimeError(f"unexpected IPv4 default route: {line.strip()}")
+
+with open("/proc/sys/net/ipv6/conf/all/disable_ipv6") as fh:
+    if fh.read().strip() != "1":
+        raise RuntimeError("expected IPv6 to be disabled in exec")
+
+for address, port in (("169.254.1.2", 443), ("192.0.2.1", 443)):
+    try:
+        with socket.create_connection((address, port), timeout=1):
+            raise RuntimeError(f"unexpected TCP connection to {address}:{port}")
+    except OSError as err:
+        if err.errno != errno.ENETUNREACH:
+            raise RuntimeError(f"expected no route to {address}:{port}, got {err}") from err
+
+try:
+    with socket.create_connection(("2001:db8::1", 443), timeout=1):
+        raise RuntimeError("unexpected IPv6 connection to 2001:db8::1:443")
+except OSError as err:
+    if err.errno not in (errno.ENETUNREACH, errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+        raise RuntimeError(f"expected IPv6 unreachable for 2001:db8::1:443, got {err}") from err
+
+try:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect(("8.8.8.8", 53))
+        sock.send(b"ping")
+        raise RuntimeError("unexpected UDP connect to 8.8.8.8:53")
+except OSError as err:
+    if err.errno != errno.ENETUNREACH:
+        raise RuntimeError(f"expected no route for UDP 8.8.8.8:53, got {err}") from err
+
+try:
+    socket.getaddrinfo("example.com", 443)
+    raise RuntimeError("unexpected external DNS resolution for example.com")
+except socket.gaierror:
+    pass
+`
+
 func TestQuadletRootlessNetworking(t *testing.T) {
 	if os.Getenv("Q15_TEST_QUADLET_NETWORK") != "1" {
 		t.Skip("set Q15_TEST_QUADLET_NETWORK=1 to run rootless Podman fixtures")
@@ -163,6 +207,9 @@ func TestQuadletRootlessNetworking(t *testing.T) {
 			for _, alias := range commandOptions(start, "--network-alias") {
 				args = append(args, "--network-alias", alias)
 			}
+			for _, sysctl := range commandOptions(start, "--sysctl") {
+				args = append(args, "--sysctl", sysctl)
+			}
 		}
 		if service == "agent" || service == "web" {
 			args = append(args, "-v", volumeMount(t, renderedUnits[name+".container"], bridge))
@@ -223,8 +270,9 @@ func TestQuadletRootlessNetworking(t *testing.T) {
 
 	for _, path := range []struct{ from, to, network string }{
 		{"exec", "postgres", "backend"}, {"exec", "qdrant", "backend"}, {"exec", "ollama", "backend"},
+		{"exec", "proxy", "egress"},
 		{"proxy", "postgres", "backend"}, {"proxy", "qdrant", "backend"}, {"proxy", "ollama", "backend"},
-		{"agent", "proxy", "execution"},
+		{"agent", "proxy", "execution"}, {"agent", "proxy", "egress"},
 		{"web", "agent", "backend"}, {"web", "exec", "execution"}, {"web", "proxy", "execution"},
 		{"web", "postgres", "backend"}, {"web", "qdrant", "backend"}, {"web", "ollama", "backend"},
 		{"unrelated", "postgres", "backend"}, {"postgres", "unrelated", "unrelated"},
@@ -239,11 +287,13 @@ func TestQuadletRootlessNetworking(t *testing.T) {
 			t.Fatalf("no IP for %s on %s", path.to, path.network)
 		}
 		port := ports[path.to][0]
-		out, err := testCurl(path.from, "http://"+host+":"+port)
-		if fixtureExitCode(err) != 6 {
-			t.Errorf("%s resolving %s = %q, %v, want DNS failure", path.from, host, out, err)
+		if path.from != "exec" || path.to != "proxy" {
+			out, err := testCurl(path.from, "http://"+host+":"+port)
+			if fixtureExitCode(err) != 6 {
+				t.Errorf("%s resolving %s = %q, %v, want DNS failure", path.from, host, out, err)
+			}
 		}
-		out, err = testCurl(path.from, "http://"+ip+":"+port)
+		out, err := testCurl(path.from, "http://"+ip+":"+port)
 		if code := fixtureExitCode(err); code != 7 && code != 28 {
 			t.Errorf(
 				"%s connecting to %s (%s) = %q, %v, want connection failure",
@@ -256,14 +306,21 @@ func TestQuadletRootlessNetworking(t *testing.T) {
 		}
 	}
 
-	for _, service := range []string{"agent", "exec", "proxy", "ollama"} {
+	for _, service := range []string{"agent", "proxy", "ollama"} {
 		if out, err := testCurl(service, "--noproxy", "*", "https://example.com/"); err != nil {
 			t.Errorf("direct Internet from %s: %v\n%s", service, err, out)
 		}
 	}
 	podman("exec", profile.resource("web"), "python3", "-c", webEgressProbe)
+	podman("exec", profile.resource("exec"), "python3", "-c", execEgressProbe)
 
-	for service, network := range map[string]string{"agent": "backend", "exec": "execution"} {
+	for _, service := range []string{"agent", "proxy", "exec"} {
+		if got := podman("exec", profile.resource(service), "cat", "/proc/sys/net/ipv4/ip_forward"); got != "0" {
+			t.Errorf("%s net.ipv4.ip_forward = %q, want 0", service, got)
+		}
+	}
+
+	for service, network := range map[string]string{"agent": "backend", "proxy": "egress"} {
 		name := profile.resource(service)
 		format := fmt.Sprintf(
 			`{{(index .NetworkSettings.Networks %q).Gateway}}`,

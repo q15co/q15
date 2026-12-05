@@ -22,6 +22,7 @@ func wantUnits() []string {
 		"q15-agent.service",
 		"q15-backend-network.service",
 		"q15-control-network.service",
+		"q15-egress-network.service",
 		"q15-exec.service",
 		"q15-execution-network.service",
 		"q15-ollama.service",
