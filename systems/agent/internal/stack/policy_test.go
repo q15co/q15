@@ -32,6 +32,9 @@ func TestProxyPolicyYAMLNamesTheStacksOwnServices(t *testing.T) {
 	if len(cfg.Egress.Deny) != 0 || len(cfg.Egress.Tunnel) != 0 {
 		t.Fatalf("expected open egress, got %#v", cfg.Egress)
 	}
+	if got := cfg.Egress.MarkersFile; got != "" {
+		t.Fatalf("Quadlet starter policy configures a marker file: %q", got)
+	}
 	wantNoProxy := []string{"localhost", "127.0.0.1", "::1", "demo-two-proxy", "demo-two-exec"}
 	if !slices.Equal(cfg.Proxy.NoProxy, wantNoProxy) {
 		t.Fatalf("no_proxy = %v, want %v", cfg.Proxy.NoProxy, wantNoProxy)
@@ -67,6 +70,9 @@ func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
 	}
 	if err := want.Validate(); err != nil {
 		t.Fatalf("validate %s: %v", path, err)
+	}
+	if got := want.Egress.MarkersFile; got != "/etc/q15/proxy/markers.txt" {
+		t.Fatalf("Compose policy markers_file = %q, want /etc/q15/proxy/markers.txt", got)
 	}
 
 	profile := DefaultProfile("1.2.3", "/state")

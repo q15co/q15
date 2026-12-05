@@ -1,0 +1,4 @@
+# Put one marker per line. Matching is exact and case-sensitive, including spaces.
+# Leave out values injected by proxy request rules, or requests carrying them will be blocked.
+# Blank lines and lines whose first non-whitespace character is # are ignored.
+# Keep populated marker files outside version control.

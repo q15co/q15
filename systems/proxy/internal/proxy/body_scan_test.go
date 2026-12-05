@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,35 @@ import (
 )
 
 const testMarker = "Q15TESTMARKER-1"
+
+func TestBodyScanBlocksMarkedBodyAndForwardsCleanBody(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.Copy(w, r.Body)
+	}))
+	t.Cleanup(upstream.Close)
+	client := newProxyClient(t, startBodyScanProxy(t, 0))
+	t.Cleanup(client.CloseIdleConnections)
+
+	const cleanBody = "fixture="
+	marked := newScanRequest(t, upstream.URL, strings.NewReader(cleanBody+testMarker))
+	assertScanBlock(t, client, marked, blockMarker)
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("upstream received %d marked requests", got)
+	}
+
+	clean := newScanRequest(t, upstream.URL, strings.NewReader(cleanBody))
+	resp, err := client.Do(clean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != cleanBody || err != nil {
+		t.Fatalf("clean upload got %s, body %q, error %v", resp.Status, body, err)
+	}
+}
 
 func TestBodyScanBlocksMarkersBeforeForwarding(t *testing.T) {
 	var requests atomic.Int32
@@ -507,11 +537,50 @@ func TestBodyScanStreamsLargeResponses(t *testing.T) {
 	t.Logf("streamed %d bytes with %d bytes allocated during the transfer", size, allocated)
 }
 
+func TestBodyScanLogsWhenMarkerFileIsOmitted(t *testing.T) {
+	log := captureScanLog(t)
+	if _, err := startTestProxy(t.Context(), t, Config{}); err != nil {
+		t.Fatal(err)
+	}
+	entry := log.take()
+	if !strings.Contains(entry, `"msg":"no egress marker file configured"`) ||
+		strings.Contains(entry, `"markers_file":`) {
+		t.Fatalf("unexpected marker startup log: %s", entry)
+	}
+}
+
+func TestBodyScanLogsEmptyMarkerFileAtStartup(t *testing.T) {
+	log := captureScanLog(t)
+	path := filepath.Join(t.TempDir(), "markers.txt")
+	if err := os.WriteFile(path, []byte("# one marker per line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startTestProxy(t.Context(), t, Config{
+		Egress: policy.Egress{MarkersFile: path},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var entry struct {
+		Message     string `json:"msg"`
+		MarkersFile string `json:"markers_file"`
+		MarkerCount int    `json:"marker_count"`
+	}
+	entry.MarkerCount = -1
+	if err := json.Unmarshal([]byte(log.take()), &entry); err != nil {
+		t.Fatalf("expected one startup log entry: %v", err)
+	}
+	if entry.Message != "proxy egress markers loaded" || entry.MarkersFile != path ||
+		entry.MarkerCount != 0 {
+		t.Fatalf("unexpected marker startup log: %+v", entry)
+	}
+}
+
 func TestBodyScanRejectsUnreadableMarkerFileAtStartup(t *testing.T) {
 	dir := t.TempDir()
 	for _, path := range []string{filepath.Join(dir, "missing.txt"), dir} {
 		_, err := startTestProxy(t.Context(), t, Config{Egress: policy.Egress{MarkersFile: path}})
-		if err == nil || !strings.Contains(err.Error(), "load egress markers") {
+		if err == nil || !strings.Contains(err.Error(), "load egress markers") ||
+			!strings.Contains(err.Error(), path) {
 			t.Fatalf("startup with marker path %q returned %v", path, err)
 		}
 	}

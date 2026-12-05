@@ -61,10 +61,16 @@ yq -o=json '.' compose.yaml | jq -e '
 	(.volumes | has("q15_bridge"))
 ' >/dev/null || die "Compose volume and socket contract failed"
 yq -o=json '.' compose.yaml | jq -e '
+	"./deploy/compose/markers.txt" as $markers_source |
+	"/etc/q15/proxy/markers.txt" as $markers_target |
 	(.services["q15-agent"].volumes | any(.type == "bind" and .read_only and
 		.source == "./deploy/compose/agent-config.yaml" and .target == "/etc/q15/agent/config.yaml")) and
 	(.services["q15-proxy"].volumes | any(.type == "bind" and .read_only and
-		.source == "./deploy/compose/proxy-policy.yaml" and .target == "/etc/q15/proxy/policy.yaml"))
+		.source == "./deploy/compose/proxy-policy.yaml" and .target == "/etc/q15/proxy/policy.yaml")) and
+	(.services["q15-proxy"].volumes | any(.type == "bind" and .read_only and
+		.source == $markers_source and .target == $markers_target and .bind.create_host_path == false)) and
+	(.services | del(.["q15-proxy"]) | all(.[]; all(.volumes[]?;
+		.source != $markers_source and .target != $markers_target)))
 ' >/dev/null || die "local Podman configuration mounts must be read-only binds"
 [[ $(yq '.agent.bridge.listen_target' deploy/compose/agent-config.yaml) == 'unix:///run/q15/bridge.sock' ]] || die "agent bridge config differs"
 grep -Fq 'DefaultBridgeListenTarget = "unix:///run/q15/bridge.sock"' systems/agent/internal/config/config.go || die "agent socket default differs"

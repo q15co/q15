@@ -65,6 +65,7 @@ These paths and inputs apply to the rootless Podman Quadlet and local Compose st
 | Qdrant storage                       | Qdrant          | Persistent dense and sparse vector collections.                                                                                  |
 | `/etc/q15/agent/config.yaml`         | Agent           | Read-only bind mount for providers and agent policy.                                                                             |
 | `/etc/q15/proxy/policy.yaml`         | Proxy           | Read-only bind mount for credential aliases and request rules.                                                                   |
+| `/etc/q15/proxy/markers.txt`         | Proxy           | Read-only bind mount for outbound request markers when configured.                                                               |
 | `/etc/q15/auth/auth.json`            | Agent           | OAuth credentials inside a writable directory mount so atomic refreshes are visible.                                             |
 | Provider and API keys                | Agent and proxy | Podman secrets or environment values for enabled integrations. Use `_FILE` variables with mounted secrets.                       |
 
@@ -370,8 +371,8 @@ completed batches and the next `embed_sync` re-embeds only the remainder.
 
 Proxy policy controls destination rules, outbound request scanning, and secret-backed request
 mutations. Use `q15 proxy-policy` to print a starter policy and `q15 proxy-policy --check PATH` to
-validate edits. Restart `q15-proxy` to load the updated file, then restart `q15-exec` to refresh its
-proxy profile.
+validate edits. Recreate `q15-proxy` to load changes to the policy or marker file, then restart
+`q15-exec` to refresh its proxy profile.
 
 Schema version 3 requires `egress`. Update `schema_version` from `2` to `3` before loading an
 existing version 2 policy. Set `egress: {}` to allow all destinations. Add rules under `egress.deny`
@@ -384,16 +385,36 @@ The proxy inspects other CONNECT traffic as HTTP over TLS. Raw tunnels are trust
 request scanning. Destination policy refusals return `403` with
 `X-Q15-Proxy-Error: destination_denied` and identify the matching rule.
 
-Set `egress.markers_file` to a file readable by `q15-proxy` at startup. Put one marker per line.
-Blank lines and lines whose first non-whitespace character is `#` are ignored. Matching is exact and
-case-sensitive, including any leading or trailing spaces on marker lines. The file is optional. If
-the path is set and the file cannot be read, the proxy fails to start. The default `egress: {}`
-applies the body cap with an empty marker set.
+The shipped Compose policy sets `egress.markers_file` to `/etc/q15/proxy/markers.txt`. Compose
+mounts the comment-only `deploy/compose/markers.txt` there, read-only and only in `q15-proxy`.
+
+Quadlet operators save the output of `q15 proxy-policy` to `StateDir/proxy-policy.yaml`. This
+starter policy leaves `egress.markers_file` unset. To opt in to marker matching, place a marker file
+in the stack's state directory and set `egress.markers_file` to `/etc/q15/proxy/markers.txt` in that
+policy. Add this drop-in at `<stack>-proxy.container.d/10-markers.conf` in your Quadlet directory,
+using the actual absolute host path to the marker file.
+
+```ini
+[Container]
+Mount=type=bind,source=/absolute/path/to/state/markers.txt,destination=/etc/q15/proxy/markers.txt,ro
+```
+
+Reload the systemd user manager before recreating the proxy with the new drop-in.
+
+Put one marker per line and keep populated files outside version control. To use a populated file
+with Compose, override the host source of the marker bind. Blank lines and lines whose first
+non-whitespace character is `#` are ignored. Matching is exact and case-sensitive, including any
+leading or trailing spaces on marker lines. At startup the proxy logs the path and the number of
+markers loaded, which is zero for the comment-only file. If the configured file cannot be read, the
+proxy fails to start and reports the path. If `egress.markers_file` is omitted, the proxy logs that
+no egress marker file is configured and uses an empty marker set.
 
 After applying request rules, the proxy scans request methods, bodies, URL paths and query strings,
-headers, and trailers for markers, including rule-injected values. It recognizes gzip, deflate,
-Brotli, percent encoding, base64, hex, and multipart headers and payloads. Upgrade handshakes go
-through the same scan before forwarding, and post-upgrade traffic is relayed outside the scan.
+headers, and trailers for markers, including rule-injected values. Leave values injected by request
+rules out of the marker list, since a match blocks legitimate requests that use those values. The
+scanner recognizes gzip, deflate, Brotli, percent encoding, base64, hex, and multipart headers and
+payloads. Upgrade handshakes go through the same scan before forwarding, and post-upgrade traffic is
+relayed outside the scan.
 
 The scan has a fixed limit of three layers along each chain of nested encodings. Each decoding step
 and each multipart envelope consumes one layer. A gzipped multipart upload uses two layers before
@@ -427,7 +448,6 @@ schema_version: 3
 
 egress:
   markers_file: /etc/q15/proxy/markers.txt
-  max_body_bytes: 33554432
 
 proxy:
   no_proxy:

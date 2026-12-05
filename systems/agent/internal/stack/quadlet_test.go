@@ -166,6 +166,16 @@ func TestBindMountsAreReadOnlyAtConfiguredPaths(t *testing.T) {
 	}
 }
 
+func TestQuadletDoesNotRequireAMarkerFile(t *testing.T) {
+	for name, unit := range rendered(t, testProfile()) {
+		for _, mount := range slices.Concat(unit["Mount"], unit["Volume"]) {
+			if strings.Contains(mount, "/markers.txt") {
+				t.Errorf("%s requires a marker file: %s", name, mount)
+			}
+		}
+	}
+}
+
 func TestUnitsMountSecretsThroughPodman(t *testing.T) {
 	units := rendered(t, testProfile())
 	proxy := units["q15-proxy.container"]

@@ -32,6 +32,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./deploy/compose/markers.txt
+        target: /etc/q15/proxy/markers.txt
+        read_only: true
+        bind:
+          create_host_path: false
       - type: volume
         source: q15_proxy_state
         target: /var/lib/q15/proxy
