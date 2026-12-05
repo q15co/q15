@@ -177,15 +177,6 @@ func (r compiledRule) matchesRequest(req *http.Request) bool {
 	return false
 }
 
-func (r compiledRule) matchesConnectHost(host string) bool {
-	host = normalizeHostForMatch(host)
-	if host == "" {
-		return false
-	}
-	_, ok := r.matchHosts[host]
-	return ok
-}
-
 func (r compiledRule) apply(req *http.Request, secretValues map[string]string) error {
 	for headerName, tmpl := range r.setHeader {
 		value, err := renderSecretTemplate(tmpl, secretValues)

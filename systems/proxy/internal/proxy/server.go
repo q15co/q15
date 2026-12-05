@@ -217,15 +217,6 @@ func (s *Server) ProxyURLForContainerHost(containerHost string) (string, error) 
 	return "http://" + net.JoinHostPort(containerHost, port), nil
 }
 
-func (s *Server) shouldMITMHost(host string) bool {
-	for _, rule := range s.compiledRules {
-		if rule.matchesConnectHost(host) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Server) handleRequest(
 	req *http.Request,
 	ctx *goproxy.ProxyCtx,

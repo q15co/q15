@@ -15,9 +15,93 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elazarl/goproxy"
 	"github.com/q15co/q15/libs/proxy-contract/policy"
 	"github.com/q15co/q15/libs/proxy-contract/proxytrace"
 )
+
+func TestEgressDefaultMITMWithEmptyRules(t *testing.T) {
+	const path = "/inspect"
+	const payload = "request body"
+	upstream := httptest.NewTLSServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if r.Method != http.MethodPost || r.URL.Path != path || string(body) != payload ||
+				err != nil {
+				t.Errorf(
+					"upstream request = %s %s, body = %q, error = %v",
+					r.Method,
+					r.URL.Path,
+					body,
+					err,
+				)
+			}
+			_, _ = w.Write(body)
+		}),
+	)
+	t.Cleanup(upstream.Close)
+	// Give the proxy upstream trust while the client trusts only the proxy CA.
+	defaultTransport := http.DefaultTransport
+	http.DefaultTransport = upstream.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = defaultTransport })
+
+	server, err := startTestProxy(t.Context(), t, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(server.compiledRules) != 0 || len(server.egress.Deny) != 0 ||
+		len(server.egress.Tunnel) != 0 {
+		t.Fatal("expected an empty rule set")
+	}
+	client := newMITMProxyClient(t, server)
+	t.Cleanup(client.CloseIdleConnections)
+	resp, err := client.Post(upstream.URL+path, "text/plain", strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || string(body) != payload || err != nil {
+		t.Fatalf("response = %s, body = %q, error = %v", resp.Status, body, err)
+	}
+}
+
+func TestEgressDefaultConnectOnlyTunnelsExactDestination(t *testing.T) {
+	server, err := startTestProxy(t.Context(), t, Config{
+		Egress: policy.Egress{
+			Deny: []policy.DenyRule{{Name: "deny-ip", MatchHosts: []string{"192.0.2.1"}}},
+			Tunnel: []policy.TunnelRule{
+				{Name: "raw", Host: "example.test", Port: 8443, Reason: "test tunnel"},
+				{Name: "denied-raw", Host: "192.0.2.1", Port: 443, Reason: "test precedence"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		authority string
+		want      *goproxy.ConnectAction
+	}{
+		{"example.test:8443", goproxy.OkConnect},
+		{"sub.example.test:8443", server.mitmAction},
+		{"example.test:443", server.mitmAction},
+		{"192.0.2.1:8443", server.mitmAction},
+		{"192.0.2.1:443", goproxy.RejectConnect},
+	} {
+		t.Run(tt.authority, func(t *testing.T) {
+			ctx := &goproxy.ProxyCtx{Req: &http.Request{Method: http.MethodConnect}}
+			got, _ := server.handleConnect(tt.authority, ctx)
+			if got != tt.want {
+				t.Fatalf("CONNECT action = %+v, want %+v", got, tt.want)
+			}
+			if tt.want == goproxy.RejectConnect &&
+				(ctx.Resp == nil || ctx.Resp.StatusCode != http.StatusForbidden) {
+				t.Fatalf("CONNECT refusal = %v, want 403 before TLS", ctx.Resp)
+			}
+		})
+	}
+}
 
 func TestEgressDeniesHTTPAndConnectBeforeForwarding(t *testing.T) {
 	var requests atomic.Int32
