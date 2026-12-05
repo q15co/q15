@@ -28,10 +28,10 @@ while IFS= read -r file; do
 		"systems/agent/**" \
 		"libs/exec-contract/**" \
 		"libs/chat-contract/**" \
-		".dockerignore" \
+		".containerignore" \
 		"go.work" \
 		"go.work.sum" \
-		"docker/agent.Dockerfile"; then
+		"containers/agent.Containerfile"; then
 		agent=true
 	fi
 
@@ -39,21 +39,21 @@ while IFS= read -r file; do
 		"systems/exec/**" \
 		"libs/exec-contract/**" \
 		"libs/proxy-contract/**" \
-		".dockerignore" \
+		".containerignore" \
 		"go.work" \
 		"go.work.sum" \
-		"docker/exec-floor.txt" \
-		"docker/exec.Dockerfile"; then
+		"containers/exec-floor.txt" \
+		"containers/exec.Containerfile"; then
 		exec_service=true
 	fi
 
 	if matches_any "${file}" \
 		"systems/proxy/**" \
 		"libs/proxy-contract/**" \
-		".dockerignore" \
+		".containerignore" \
 		"go.work" \
 		"go.work.sum" \
-		"docker/proxy.Dockerfile"; then
+		"containers/proxy.Containerfile"; then
 		proxy=true
 	fi
 
@@ -61,11 +61,11 @@ while IFS= read -r file; do
 		"systems/web/**" \
 		"brand/svg/**" \
 		"libs/chat-contract/**" \
-		".dockerignore" \
+		".containerignore" \
 		"go.work" \
 		"go.work.sum" \
 		"scripts/tool-versions.sh" \
-		"docker/web.Dockerfile"; then
+		"containers/web.Containerfile"; then
 		web=true
 	fi
 
@@ -86,8 +86,8 @@ while IFS= read -r file; do
 		"Makefile" \
 		"flake.nix" \
 		".github/workflows/pull-request.yml" \
-		".dockerignore" \
-		"docker/web.Dockerfile"; then
+		".containerignore" \
+		"containers/web.Containerfile"; then
 		ui=true
 	fi
 done

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -188,16 +189,15 @@ func TestUnitsMountSecretsThroughPodman(t *testing.T) {
 	}
 }
 
-// TestUnitsCoverTheStackAndCarryItsName is the naming contract: every unit, the
-// container inside it and the network they join carry the stack's name, so two
-// stacks on one host cannot collide.
 func TestUnitsCoverTheStackAndCarryItsName(t *testing.T) {
 	units := rendered(t, testProfile())
 
 	want := []string{
 		"q15-agent.container",
+		"q15-backend.network",
+		"q15-control.network",
 		"q15-exec.container",
-		"q15-net.network",
+		"q15-execution.network",
 		"q15-ollama.container",
 		"q15-postgres.container",
 		"q15-proxy.container",
@@ -216,16 +216,10 @@ func TestUnitsCoverTheStackAndCarryItsName(t *testing.T) {
 		t.Fatalf("rendered units = %v, want %v", got, want)
 	}
 
-	if name := single(t, units["q15-net.network"], "NetworkName"); name != "q15-net" {
-		t.Fatalf("NetworkName = %q, want %q", name, "q15-net")
-	}
-
 	for name, unit := range units {
 		if !strings.HasSuffix(name, ".container") {
 			continue
 		}
-		// The container name is the DNS name the agent, the web client and the
-		// CLI's own endpoints use, so it is not left to podman's default.
 		if got, want := single(
 			t,
 			unit,
@@ -236,11 +230,42 @@ func TestUnitsCoverTheStackAndCarryItsName(t *testing.T) {
 		); got != want {
 			t.Fatalf("%s: ContainerName = %q, want %q", name, got, want)
 		}
-		if got := single(t, unit, "Network"); got != "q15-net.network" {
-			t.Fatalf("%s: Network = %q, want the stack's network unit", name, got)
-		}
 		if got := single(t, unit, "Restart"); got != "always" {
 			t.Fatalf("%s: Restart = %q, want systemd to own the restart policy", name, got)
+		}
+	}
+}
+
+func TestQuadletNetworkTopology(t *testing.T) {
+	units := rendered(t, testProfile())
+	for name, options := range map[string][]string{
+		"q15-backend":   {"isolate=strict"},
+		"q15-control":   {"isolate=strict", "no_default_route=true"},
+		"q15-execution": {"isolate=strict"},
+	} {
+		unit := units[name+".network"]
+		if got := single(t, unit, "NetworkName"); got != name {
+			t.Errorf("%s: NetworkName = %q", name, got)
+		}
+		if got := single(t, unit, "Driver"); got != "bridge" {
+			t.Errorf("%s: Driver = %q, want bridge", name, got)
+		}
+		if got := unit["Options"]; !slices.Equal(got, options) {
+			t.Errorf("%s: Options = %v, want %v", name, got, options)
+		}
+	}
+
+	for service, networks := range map[string][]string{
+		"agent":    {"q15-backend.network", "q15-control.network"},
+		"exec":     {"q15-execution.network", "q15-control.network"},
+		"proxy":    {"q15-execution.network"},
+		"postgres": {"q15-backend.network"},
+		"qdrant":   {"q15-backend.network"},
+		"ollama":   {"q15-backend.network"},
+		"web":      {"pasta:--splice-only"},
+	} {
+		if got := units["q15-"+service+".container"]["Network"]; !slices.Equal(got, networks) {
+			t.Errorf("%s: Network = %v, want %v", service, got, networks)
 		}
 	}
 }
@@ -346,12 +371,19 @@ func TestRenderedUnitsKeepTheComposeInvariants(t *testing.T) {
 	}
 }
 
-// TestVolumesAdoptTheComposeDeployment reads the volume names out of the Compose
-// files the repository ships and insists the default stack renders those exact
-// names. Anything else would adopt an existing deployment and start it with
-// empty memory while the old data sat in a volume nobody mounts.
+// TestVolumesAdoptTheComposeDeployment checks that switching to Quadlet
+// reuses the Compose data volumes.
 func TestVolumesAdoptTheComposeDeployment(t *testing.T) {
-	composeVolumes := volumesInComposeFiles(t)
+	raw, err := os.ReadFile("../../../../compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var compose struct {
+		Volumes map[string]any `yaml:"volumes"`
+	}
+	if err := yaml.Unmarshal(raw, &compose); err != nil {
+		t.Fatal(err)
+	}
 	units := rendered(t, testProfile())
 
 	renderedVolumes := map[string]bool{}
@@ -362,21 +394,8 @@ func TestVolumesAdoptTheComposeDeployment(t *testing.T) {
 		}
 	}
 
-	// The deprecated embedding server's cache: the install profile serves
-	// embeddings from ollama instead, and that server is removed one release
-	// after the profile ships, so its volume is deliberately not rendered.
-	deliberatelyNotRendered := map[string]bool{"q15_tei_hf_cache": true}
-
-	// The volume the profile adds for the model server the Compose files do not
-	// run yet. A second new name has to be added here on purpose, because a typo
-	// in a volume name is otherwise silent: the stack starts, and it starts
-	// empty.
-	addedByTheProfile := map[string]bool{"q15_ollama_models": true}
-
-	compose := make(map[string]bool, len(composeVolumes))
-	for _, name := range composeVolumes {
-		compose[name] = true
-		if deliberatelyNotRendered[name] {
+	for name := range compose.Volumes {
+		if name == "q15_tei_hf_cache" {
 			continue
 		}
 		if !renderedVolumes[name] {
@@ -388,10 +407,9 @@ func TestVolumesAdoptTheComposeDeployment(t *testing.T) {
 	}
 
 	for name := range renderedVolumes {
-		if compose[name] || addedByTheProfile[name] {
-			continue
+		if _, ok := compose.Volumes[name]; !ok {
+			t.Errorf("rendered volume %q is missing from compose.yaml", name)
 		}
-		t.Fatalf("the stack renders the volume %q, which neither Compose file names", name)
 	}
 }
 
@@ -549,37 +567,6 @@ func resourceNames(t *testing.T, profile Profile) []string {
 			source, _, _ := strings.Cut(mount, ":")
 			names = append(names, source)
 		}
-	}
-	return names
-}
-
-// volumesInComposeFiles reads the volume names out of the Compose files this
-// repository ships, relative to the package directory `go test` runs in.
-func volumesInComposeFiles(t *testing.T) []string {
-	t.Helper()
-	paths := []string{
-		"../../../../compose.yaml",
-		"../../../../deploy/compose/docker-compose.image-first.yml",
-	}
-
-	var names []string
-	for _, path := range paths {
-		raw, err := os.ReadFile(filepath.Clean(path))
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		var compose struct {
-			Volumes map[string]any `yaml:"volumes"`
-		}
-		if err := yaml.Unmarshal(raw, &compose); err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
-		for name := range compose.Volumes {
-			names = append(names, name)
-		}
-	}
-	if len(names) == 0 {
-		t.Fatal("no volumes found in the Compose files, want the shipped deployment")
 	}
 	return names
 }

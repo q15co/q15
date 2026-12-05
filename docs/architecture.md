@@ -14,14 +14,11 @@ progress back to a chat.
 - `q15` is the operator binary: it drives the stack and produces `auth.json` outside the runtime
   containers.
 
-This maps directly onto the intended deployment model: one `q15-agent`, one `q15-exec`, and one
-`q15-proxy` running together in Compose or Kubernetes.
-
-In Kubernetes, the supported topology is one namespace per q15 stack. Each stack contains one
-`q15-agent`, one `q15-exec`, one `q15-proxy`, stack-local ConfigMaps and Secrets, and stack-owned
-persistent volumes for `/workspace`, `/memory`, `/skills`, `/nix`, `/var/lib/q15/agent`, and
-`/var/lib/q15/proxy`. The namespace is the isolation boundary for that stack. Downstream multi-stack
-deployments should repeat this stack in separate namespaces.
+Each stack runs one agent, executor, credential proxy, and web service on rootless Podman. Agent and
+exec share the control bridge. Exec and proxy share the execution bridge and each can reach external
+services. The agent reaches Postgres and its local model and vector services on the backend bridge.
+Web reaches the agent over a Unix socket. See
+[deployment topology](deployment.md#rootless-podman-quadlet-stack).
 
 `/workspace` is not ephemeral scratch space. For each stack it is stack-owned, persistent, and
 long-lived state that carries the durable project tree and working files over time. A newly created
@@ -127,8 +124,8 @@ prompt-visible user message:
   runtime local timezone over UTC unless the user explicitly asks for another timezone.
 - Explicit field names are used intentionally instead of abbreviations like `ts` or `gap` so the
   model reads the timing semantics without guesswork.
-- The shipped Compose and Kubernetes manifests set container `TZ`, and q15 uses the container's
-  local timezone for prompt-visible timestamps.
+- The Quadlet and Compose stacks set container `TZ`, and q15 uses the container's local timezone for
+  prompt-visible timestamps.
 - The shipped `q15-agent` and `q15-exec` images also include timezone data so shell tools can
   resolve named zones such as `Europe/Berlin` correctly.
 

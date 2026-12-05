@@ -1,12 +1,15 @@
-# Local-development stack for rootless Podman. For image-only deployment consumption, see
-# deploy/compose/docker-compose.image-first.yml.
+# Local development stack for rootless Podman.
+x-podman:
+  in_pod: false
+
 services:
   q15-proxy:
     image: localhost/q15-proxy:dev
     pull_policy: build
     build:
       context: .
-      dockerfile: docker/proxy.Dockerfile
+      dockerfile: containers/proxy.Containerfile
+    networks: [execution]
     restart: unless-stopped
     init: true
     healthcheck:
@@ -37,7 +40,8 @@ services:
     pull_policy: build
     build:
       context: .
-      dockerfile: docker/exec.Dockerfile
+      dockerfile: containers/exec.Containerfile
+    networks: [execution, control]
     restart: unless-stopped
     init: true
     depends_on:
@@ -74,6 +78,7 @@ services:
 
   q15-qdrant:
     image: docker.io/qdrant/qdrant:v1.17.1
+    networks: [backend]
     restart: unless-stopped
     init: true
     healthcheck:
@@ -90,10 +95,6 @@ services:
         target: /qdrant/storage
 
   q15-tei:
-    # Deprecated. The install profile runs ollama for chat and for embeddings, so this
-    # service is not part of it (see the install spec, issue #215), and it is removed one
-    # release after that profile ships. It stays for existing deployments and GPU hosts.
-    #
     # Local embeddings backend (Hugging Face Text Embeddings Inference), served keylessly
     # and consumed by q15-agent via the openai embeddings provider. Default model:
     # Qwen/Qwen3-Embedding-0.6B at 1024 dimensions; weights download into the
@@ -101,6 +102,7 @@ services:
     # without a GPU can start: on a GPU host set TEI_IMAGE to :turing-1.9 (T4, RTX 2000
     # series) or :1.9 (Ampere and newer) and add the CDI device with a local override file.
     image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.9}
+    networks: [backend]
     restart: unless-stopped
     init: true
     command:
@@ -115,6 +117,7 @@ services:
       - "80"
     environment:
       HUGGINGFACE_HUB_CACHE: /data
+      MAX_BATCH_TOKENS: ${TEI_MAX_BATCH_TOKENS:-4096}
     volumes:
       - type: volume
         source: q15_tei_hf_cache
@@ -122,6 +125,7 @@ services:
 
   q15-postgres:
     image: docker.io/pgvector/pgvector:0.8.7-pg17
+    networks: [backend]
     restart: unless-stopped
     environment:
       POSTGRES_USER: q15
@@ -141,6 +145,7 @@ services:
 
   q15-ollama:
     image: docker.io/ollama/ollama:0.40.7
+    networks: [backend]
     restart: unless-stopped
     volumes:
       - type: volume
@@ -152,10 +157,11 @@ services:
     pull_policy: build
     build:
       context: .
-      dockerfile: docker/agent.Dockerfile
+      dockerfile: containers/agent.Containerfile
       args:
         Q15_BUILD_COMMIT: ${Q15_BUILD_COMMIT:-unknown}
         Q15_BUILD_MODIFIED: ${Q15_BUILD_MODIFIED:-unknown}
+    networks: [backend, control]
     restart: unless-stopped
     init: true
     group_add: ["1000"]
@@ -242,9 +248,10 @@ services:
     pull_policy: build
     build:
       context: .
-      dockerfile: docker/web.Dockerfile
+      dockerfile: containers/web.Containerfile
       args:
         NODE_VERSION: ${NODE_VERSION:-24.21.0}
+    network_mode: pasta:--splice-only
     user: "65532:1000"
     restart: unless-stopped
     init: true
@@ -272,6 +279,21 @@ services:
       timeout: 3s
       retries: 5
       start_period: 20s
+
+networks:
+  backend:
+    driver: bridge
+    driver_opts:
+      isolate: strict
+  execution:
+    driver: bridge
+    driver_opts:
+      isolate: strict
+  control:
+    driver: bridge
+    driver_opts:
+      isolate: strict
+      no_default_route: "true"
 
 volumes:
   q15_postgres_data:

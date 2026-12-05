@@ -86,7 +86,7 @@ RUN nix --extra-experimental-features 'nix-command flakes' build --no-link \
 # repaired from the same image contents.
 ENV PATH="${PATH}:/usr/bin:/bin"
 
-RUN --mount=type=bind,source=docker/exec-floor.txt,target=/tmp/q15-exec-floor.txt \
+RUN --mount=type=bind,source=containers/exec-floor.txt,target=/tmp/q15-exec-floor.txt \
     set -eu; \
     set --; \
     while IFS= read -r ATTR || [ -n "${ATTR}" ]; do \

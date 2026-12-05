@@ -36,7 +36,9 @@ type container struct {
 	// description is what systemd shows for the unit.
 	description string
 	// image is the reference written literally into the unit.
-	image string
+	image        string
+	networks     []serviceNetwork
+	networkAlias string
 	// user is the container user, when the image does not pick one itself.
 	user string
 	// groupAdd are the supplementary groups the container's process gets.
@@ -65,26 +67,37 @@ type healthcheck struct {
 	startPeriod string
 }
 
-// Units renders the profile as the units a stack consists of: one container unit
-// per service, and the network they all join. The result is sorted by unit name,
-// so two renders of the same profile are byte-identical.
+type serviceNetwork string
+
+const (
+	backendNetwork   serviceNetwork = "backend"
+	executionNetwork serviceNetwork = "execution"
+	controlNetwork   serviceNetwork = "control"
+	webNetwork       serviceNetwork = "pasta:--splice-only"
+)
+
+var bridgeNetworks = [...]serviceNetwork{backendNetwork, executionNetwork, controlNetwork}
+
+// Units renders the profile's container and network units, sorted by name.
 func (p Profile) Units() ([]Unit, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
 
 	containers := p.containers()
-	units := make([]Unit, 0, len(containers)+1)
+	units := make([]Unit, 0, len(containers)+len(bridgeNetworks))
 	for _, c := range containers {
 		units = append(units, Unit{
 			Name:     p.unitName(c.service),
 			Contents: p.renderContainer(c),
 		})
 	}
-	units = append(units, Unit{
-		Name:     p.networkUnitName(),
-		Contents: p.renderNetwork(),
-	})
+	for _, network := range bridgeNetworks {
+		units = append(units, Unit{
+			Name:     p.networkUnitName(network),
+			Contents: p.renderNetwork(network),
+		})
+	}
 
 	sort.Slice(units, func(i, j int) bool { return units[i].Name < units[j].Name })
 	return units, nil
@@ -92,23 +105,29 @@ func (p Profile) Units() ([]Unit, error) {
 
 // UnitNames returns the names Units renders, sorted, without rendering them.
 func (p Profile) UnitNames() []string {
-	names := make([]string, 0, len(p.containers())+1)
-	for _, c := range p.containers() {
+	containers := p.containers()
+	names := make([]string, 0, len(containers)+len(bridgeNetworks))
+	for _, c := range containers {
 		names = append(names, p.unitName(c.service))
 	}
-	names = append(names, p.networkUnitName())
+	for _, network := range bridgeNetworks {
+		names = append(names, p.networkUnitName(network))
+	}
 	sort.Strings(names)
 	return names
 }
 
 // ServiceNames returns the systemd services generated from the Quadlet files.
 func (p Profile) ServiceNames() []string {
-	names := make([]string, 0, len(p.containers())+1)
-	for _, c := range p.containers() {
+	containers := p.containers()
+	names := make([]string, 0, len(containers)+len(bridgeNetworks))
+	for _, c := range containers {
 		names = append(names, p.resource(c.service)+".service")
 	}
 	// Quadlet adds a type suffix to generated network services.
-	names = append(names, p.NetworkName()+"-network.service")
+	for _, network := range bridgeNetworks {
+		names = append(names, p.resource(string(network))+"-network.service")
+	}
 	sort.Strings(names)
 	return names
 }
@@ -119,8 +138,8 @@ func (p Profile) unitName(service string) string {
 }
 
 // networkUnitName is the file name of the network unit.
-func (p Profile) networkUnitName() string {
-	return p.NetworkName() + ".network"
+func (p Profile) networkUnitName(network serviceNetwork) string {
+	return p.resource(string(network)) + ".network"
 }
 
 // image is the reference for one of the four q15 images: their tag is the
@@ -150,7 +169,8 @@ func (p Profile) hostPath(path, target string) mount {
 func (p Profile) containers() []container {
 	containers := []container{
 		{service: "postgres", description: "q15 conversation database", image: PostgresImage,
-			health: healthcheck{command: "pg_isready -U q15 -d q15", interval: "5s", retries: 20},
+			networks: []serviceNetwork{backendNetwork},
+			health:   healthcheck{command: "pg_isready -U q15 -d q15", interval: "5s", retries: 20},
 			environment: [][2]string{
 				{"POSTGRES_USER", "q15"},
 				{"POSTGRES_DB", "q15"},
@@ -160,9 +180,11 @@ func (p Profile) containers() []container {
 				"q15_postgres_password",
 			}, volumes: []mount{p.volume("postgres_data", "/var/lib/postgresql/data")}},
 		{
-			service:     "proxy",
-			description: "q15 egress proxy",
-			image:       p.image("proxy"),
+			service:      "proxy",
+			description:  "q15 egress proxy",
+			image:        p.image("proxy"),
+			networks:     []serviceNetwork{executionNetwork},
+			networkAlias: "q15-proxy",
 			health: healthcheck{
 				command:  "bash -ec ': >/dev/tcp/127.0.0.1/50052; : >/dev/tcp/127.0.0.1/18080'",
 				interval: "10s", retries: 5, startPeriod: "10s",
@@ -179,9 +201,11 @@ func (p Profile) containers() []container {
 			secrets: []string{githubTokenFile},
 		},
 		{
-			service:     "exec",
-			description: "q15 command execution",
-			image:       p.image("exec"),
+			service:      "exec",
+			description:  "q15 command execution",
+			image:        p.image("exec"),
+			networks:     []serviceNetwork{executionNetwork, controlNetwork},
+			networkAlias: "q15-exec",
 			health: healthcheck{
 				command:  "bash -ec ': >/dev/tcp/127.0.0.1/50051'",
 				interval: "10s", retries: 5, startPeriod: "60s",
@@ -205,6 +229,7 @@ func (p Profile) containers() []container {
 			service:     "qdrant",
 			description: "q15 vector store",
 			image:       p.VectorStoreImage,
+			networks:    []serviceNetwork{backendNetwork},
 			health: healthcheck{
 				command:  "bash -ec ': >/dev/tcp/127.0.0.1/6334'",
 				interval: "10s", retries: 5, startPeriod: "20s",
@@ -219,6 +244,7 @@ func (p Profile) containers() []container {
 			service:     "ollama",
 			description: "q15 model server",
 			image:       p.OllamaImage,
+			networks:    []serviceNetwork{backendNetwork},
 			volumes: []mount{
 				p.volume("ollama_models", "/root/.ollama"),
 			},
@@ -239,6 +265,7 @@ func (p Profile) containers() []container {
 		service:     "agent",
 		description: "q15 agent",
 		image:       p.image("agent"),
+		networks:    []serviceNetwork{backendNetwork, controlNetwork},
 		health: healthcheck{
 			command:  "test -s /tmp/q15-agent-ready && kill -0 1",
 			interval: "10s", retries: 5, startPeriod: "60s",
@@ -286,6 +313,7 @@ func (p Profile) containers() []container {
 		service:     "web",
 		description: "q15 browser client",
 		image:       p.image("web"),
+		networks:    []serviceNetwork{webNetwork},
 		health: healthcheck{
 			command:  `["CMD", "/usr/local/bin/q15-web", "--healthcheck"]`,
 			interval: "10s", retries: 5, startPeriod: "20s",
@@ -326,15 +354,10 @@ func (p Profile) credentialSecrets() []string {
 // from, because it is a rendered file that a later render will overwrite.
 func (p Profile) renderContainer(c container) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b,
-		"# Rendered by q15 %s from the %s stack's profile. Edit the profile, not this file.\n\n",
-		p.Release, p.ResourceName())
+	b.WriteString(p.unitHeader())
 
 	b.WriteString("[Unit]\n")
 	fmt.Fprintf(&b, "Description=%s (%s)\n", c.description, p.ResourceName())
-	// The network is a unit of its own, so the container has to wait for it.
-	fmt.Fprintf(&b, "After=%s\n", p.networkUnitName())
-	fmt.Fprintf(&b, "Requires=%s\n", p.networkUnitName())
 	for _, service := range c.requires {
 		fmt.Fprintf(&b, "After=%s\n", p.unitName(service))
 		fmt.Fprintf(&b, "Requires=%s\n", p.unitName(service))
@@ -345,7 +368,18 @@ func (p Profile) renderContainer(c container) []byte {
 	// systemd-<unit>, and the other containers reach it by name.
 	fmt.Fprintf(&b, "ContainerName=%s\n", p.resource(c.service))
 	fmt.Fprintf(&b, "Image=%s\n", c.image)
-	fmt.Fprintf(&b, "Network=%s\n", p.networkUnitName())
+	for _, network := range c.networks {
+		if network == webNetwork {
+			fmt.Fprintf(&b, "Network=%s\n", network)
+		} else {
+			fmt.Fprintf(&b, "Network=%s\n", p.networkUnitName(network))
+		}
+	}
+	// The runtime images use fixed exec and proxy addresses. Named stacks
+	// resolve them through aliases scoped to their own bridges.
+	if c.networkAlias != "" && c.networkAlias != p.resource(c.service) {
+		fmt.Fprintf(&b, "NetworkAlias=%s\n", c.networkAlias)
+	}
 	if c.health.command != "" {
 		fmt.Fprintf(&b, "HealthCmd=%s\n", c.health.command)
 		fmt.Fprintf(
@@ -405,19 +439,39 @@ func (p Profile) renderContainer(c container) []byte {
 	return []byte(b.String())
 }
 
-// renderNetwork writes the one network the stack's containers share.
-func (p Profile) renderNetwork() []byte {
+func (p Profile) unitHeader() string {
+	return fmt.Sprintf("# Rendered by q15 %s%s\n\n", p.Release, p.unitHeaderSuffix())
+}
+
+func (p Profile) unitHeaderSuffix() string {
+	return fmt.Sprintf(
+		" from the %s stack's profile. Edit the profile, not this file.",
+		p.ResourceName(),
+	)
+}
+
+func (p Profile) renderNetwork(network serviceNetwork) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b,
-		"# Rendered by q15 %s from the %s stack's profile. Edit the profile, not this file.\n\n",
-		p.Release, p.ResourceName())
+	name := p.resource(string(network))
+	noDefaultRoute := network == controlNetwork
+	b.WriteString(p.unitHeader())
 	b.WriteString("[Unit]\n")
-	fmt.Fprintf(&b, "Description=q15 stack network (%s)\n", p.ResourceName())
+	fmt.Fprintf(&b, "Description=q15 %s network (%s)\n", network, p.ResourceName())
 	b.WriteString("\n[Network]\n")
-	// Named explicitly so the network is not called systemd-<unit>; nothing
-	// depends on the name, but a person reading podman's output should see the
-	// stack's own name.
-	fmt.Fprintf(&b, "NetworkName=%s\n", p.NetworkName())
+	fmt.Fprintf(&b, "NetworkName=%s\nDriver=bridge\nOptions=isolate=strict\n", name)
+	if noDefaultRoute {
+		b.WriteString("Options=no_default_route=true\n")
+	}
+
+	// Quadlet uses network create --ignore, so a pre-existing network can
+	// satisfy creation with different settings. Fail before starting peers.
+	b.WriteString("\n[Service]\n")
+	fmt.Fprintf(
+		&b,
+		`ExecStartPost=:/bin/sh -ec 'actual=$(podman network inspect --format "$1" "$0"); if [ "$actual" != "$2" ]; then echo "q15: network $0 has incompatible settings ($actual, expected $2). Inspect and reconcile the network before starting the stack." >&2; exit 1; fi' %s '{{.Driver}}/{{.DNSEnabled}}/{{.Internal}}/{{index .Options "isolate"}}/{{eq (index .Options "no_default_route") "true"}}' bridge/true/false/strict/%t`+"\n",
+		name,
+		noDefaultRoute,
+	)
 	return []byte(b.String())
 }
 

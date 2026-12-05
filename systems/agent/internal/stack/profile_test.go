@@ -251,9 +251,6 @@ func TestEndpointsFollowTheStackName(t *testing.T) {
 	if got, want := profile.QdrantURL(), "http://demo-qdrant:6334"; got != want {
 		t.Fatalf("QdrantURL() = %q, want %q", got, want)
 	}
-	if got, want := profile.NetworkName(), "demo-net"; got != want {
-		t.Fatalf("NetworkName() = %q, want %q", got, want)
-	}
 }
 
 // TestDefaultPathsFollowTheEnvironment pins where rendered state and units go:
@@ -384,7 +381,7 @@ func TestDefaultProfileIsLocalAndKeyless(t *testing.T) {
 }
 
 // TestHostedProfileRendersNoModelContainers is the container-set criterion: a
-// stack that runs nothing itself renders the four q15 images and the network,
+// stack that uses hosted model sources still renders its q15 and Postgres services,
 // and nothing in the render may name a container that is not there.
 func TestHostedProfileRendersNoModelContainers(t *testing.T) {
 	profile := hostedProfile()
@@ -395,8 +392,10 @@ func TestHostedProfileRendersNoModelContainers(t *testing.T) {
 
 	want := []string{
 		"q15-agent.container",
+		"q15-backend.network",
+		"q15-control.network",
 		"q15-exec.container",
-		"q15-net.network",
+		"q15-execution.network",
 		"q15-postgres.container",
 		"q15-proxy.container",
 		"q15-web.container",

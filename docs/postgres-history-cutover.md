@@ -105,7 +105,7 @@ cannot fit, it fails before dispatch. There is no active-run summarization.
 
 Each request includes an `agent_build` tag identifying the running executable's Git commit and
 whether its source contained local changes. `make build-agent` embeds these values automatically;
-the image publishing workflow supplies them to the Docker build. Custom Docker builds can set
+the image publishing workflow supplies them to the container image build. Custom builds can set
 `Q15_BUILD_COMMIT` and `Q15_BUILD_MODIFIED` as build arguments. Unavailable provenance is shown as
 `unknown`; the runtime never infers its version from the workspace checkout or conversation history.
 

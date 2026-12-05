@@ -1,7 +1,6 @@
 # Deploying q15
 
-What a release is, what a stack needs before its first start, and the three checked-in deployment
-paths: the local development stack, the image-first Compose stack, and the Kubernetes base.
+q15 uses rootless Podman Quadlet on a server and Podman Compose for local development.
 
 ## Release Artifacts
 
@@ -28,16 +27,14 @@ The build dependency graph is:
 
 - `libs/exec-contract/**` rebuilds `q15-agent` and `q15-exec`.
 - `libs/proxy-contract/**` rebuilds `q15-exec` and `q15-proxy`.
-- Service implementation and Dockerfile changes rebuild only that service.
-- Workspace-level Go dependency changes rebuild all three services.
-- Docker build-context policy changes rebuild all three services.
+- Service implementation and Containerfile changes rebuild only that service.
+- Workspace-level Go dependency changes rebuild all four services.
+- Changes to `.containerignore` rebuild all four services.
 
 This separates component build identity from stack compatibility: `main` is a moving integration
 tag, while a synchronized DateVer identifies one compatible four-image deployment.
 
-GHCR runtime images are intended to be publicly pullable without registry auth for ordinary
-self-hosted consumption. Maintain the GitHub package visibility for `q15-agent`, `q15-exec`,
-`q15-proxy`, and `q15-web` as public outside this repo.
+Log in to GHCR with Podman before pulling packages that require authentication.
 
 The `q15` management binary is published as GitHub Release archives on pushed tags that match `v*`,
 after the tagged commit passes verification and is confirmed reachable from `main`. The tag is the
@@ -72,8 +69,50 @@ q15 auth logout --auth-path ./auth.json
 
 For Compose, put the resulting `auth.json` in the directory mounted at `/etc/q15/auth`; do not
 single-file bind-mount `auth.json`, because `q15 auth login` and q15-agent write credentials
-atomically by replacing the file. For Kubernetes, store it as the `auth.json` key in the agent auth
-Secret.
+atomically by replacing the file.
+
+## Rootless Podman Quadlet Stack
+
+The Quadlet stack requires Linux with a systemd user manager, Podman 6.0 or later, Netavark 2.x, and
+a pasta build that supports `--splice-only`. Use `podman version` and `podman info` to check the
+installed versions and backend.
+
+| Network             | Services                                                  | Routing                                                 |
+| ------------------- | --------------------------------------------------------- | ------------------------------------------------------- |
+| `<stack>-backend`   | Agent, Postgres, and any local Qdrant and Ollama services | Default route for agent and its data services           |
+| `<stack>-execution` | Exec and proxy                                            | Default route for exec and proxy                        |
+| `<stack>-control`   | Agent and exec                                            | Shared gRPC link with no default route                  |
+| pasta splice-only   | Web                                                       | HTTP published on `127.0.0.1` with no outbound IP route |
+
+Each bridge uses Netavark's
+[strict isolation mode](https://docs.podman.io/en/v6.0.2/markdown/podman-network-create.1.html#opt-o-option).
+Exec can use the credential-injecting proxy or make direct outbound connections. Web uses
+`Network=pasta:--splice-only` for its loopback HTTP publication and connects to the agent over the
+Unix socket in the read-only bridge volume. Splice-only mode leaves web with only a loopback
+interface. See the [pasta manual](https://passt.top/builds/latest/web/passt.1.html).
+
+To migrate a one-network installation, stop the stack with its current units before installing the
+new ones. The renderer removes the old `<stack>-net.network` source file when it carries the stack's
+generated header and reports any unmanaged file at that path for review. Review network and
+container drop-ins for references to the old network, then reload the user manager and start the
+stack. The renderer operates on unit files and preserves the existing Podman volumes and network
+objects.
+
+Quadlet reuses network objects with matching names. The generated services check the effective
+bridge driver, DNS, isolation and default-route settings before dependents start. If an existing
+network differs, inspect it with `podman network inspect <name>` and check its container attachments
+before reconciling the unit and the Podman network. Remove a Podman network object only after
+confirming it belongs to this stack and has no attached containers.
+
+To validate the renderer and network behavior on a rootless Podman host:
+
+```bash
+Q15_TEST_QUADLET_GENERATOR=/path/to/podman-user-generator Q15_TEST_QUADLET_NETWORK=1 \
+  make test-agent TEST_FLAGS='-run TestQuadlet -count=1 -v'
+```
+
+The networking test uses temporary Podman networks, containers, and a bridge volume, along with an
+Internet HTTPS endpoint for direct egress checks.
 
 ## First Startup Inputs
 
@@ -91,195 +130,32 @@ Before first startup, every long-running q15 stack must provide:
 
 ## Local Podman Compose Stack
 
-The local stack lives at [compose.yaml](../compose.yaml) and uses the templates under
-[deploy/compose](../deploy/compose). Install rootless Podman and `podman-compose` 1.6 or later.
-
-Its interface is organized as:
-
-- [deploy/compose/agent-config.yaml](../deploy/compose/agent-config.yaml) for structured agent
-  config
-- [deploy/compose/proxy-policy.yaml](../deploy/compose/proxy-policy.yaml) for structured proxy
-  policy
-- ignored local secret files under [deploy/compose/secrets](../deploy/compose/secrets), seeded from
-  tracked `*.example` templates in that same directory
-- ignored local OpenAI auth state under [deploy/compose/auth](../deploy/compose/auth), seeded from
-  [auth.json.example](../deploy/compose/auth/auth.json.example)
-
-The local-development stack intentionally:
-
-- keeps local source builds enabled with `build:`
-- tags those local builds as `localhost/q15-*:dev`
-- uses a named `q15_workspace` volume for `/workspace`
-- uses the root `make compose-*` targets for local iteration
-
-Bring it up with:
+Local testing uses the default [compose.yaml](../compose.yaml) with the same Podman, Netavark, and
+pasta requirements as Quadlet, plus `podman-compose` 1.6 or later. Compose builds the four q15
+images from [Containerfiles](../containers) and mirrors the Quadlet network layout. The local TEI
+service joins the backend bridge alongside Postgres, Qdrant, and Ollama.
 
 ```bash
 make compose-secrets-init
 make compose-up
 ```
 
-`make compose-up` builds new images, recreates the containers with the existing named volumes, and
-waits for the stack's health checks. `q15-agent` starts once the executor, PostgreSQL, and Qdrant
-probes pass and Ollama and TEI have started. The executor waits for the proxy probe. TEI then loads
-its model, downloading about 1.2 GB of weights on first use. The first embedding calls may wait for
-the model to load. See [deploy/compose/README.md](../deploy/compose/README.md) for hardware
-overrides.
+Edit the ignored credential files under `deploy/compose/secrets` and `deploy/compose/auth` for the
+providers and integrations you use. `make compose-up` recreates the containers with their existing
+named volumes and waits for configured health checks. The browser is available at
+`http://localhost:8080`. TEI can still be warming its model when the browser becomes available.
 
-The local-development stack uses:
+Use `make compose-ps`, `make compose-logs SERVICE=q15-agent`, and `make compose-down` to manage the
+local stack. See the [Compose guide](../deploy/compose/README.md) for network membership, local
+settings, and GPU access.
 
-- default container entrypoints with no runtime flags
-- read-only bind mounts for agent and proxy YAML files
-- a read-write bind mount for the auth directory at `/etc/q15/auth`
-- a named volume shared as `/workspace`
-- a named volume shared as `/memory`
-- a named volume for `/skills`
-- a named `q15_agent_state` volume mounted only into `q15-agent` at `/var/lib/q15/agent`
-- a named volume `q15_exec_nix_store` mounted at `/nix` for persistent executor package/store reuse
-  across sessions
-- local secret files under [deploy/compose/secrets](../deploy/compose/secrets)
+## Quadlet Updates and Rollbacks
 
-The `/nix` named volume keeps fetched packages warm across sessions. Podman populates a new named
-volume with the image's bootstrap Nix runtime on first use. Podman and Docker keep their named
-volumes in separate stores, so the first Podman start creates fresh local volumes.
+Use the same release tag for all four q15 images. To roll back, restore the previous release's
+Quadlet units and image tags together. Keep the existing named volumes attached across updates,
+including Postgres and the executor's `/nix` store.
 
-Before using the local-development stack, replace the placeholder values in:
-
-- [deploy/compose/secrets/moonshot_api_key.example](../deploy/compose/secrets/moonshot_api_key.example)
-- [deploy/compose/secrets/q15_telegram_token.example](../deploy/compose/secrets/q15_telegram_token.example)
-- [deploy/compose/secrets/github_token.example](../deploy/compose/secrets/github_token.example)
-- [deploy/compose/auth/auth.json.example](../deploy/compose/auth/auth.json.example)
-
-`make compose-secrets-init` copies those templates to ignored local files without the `.example`
-suffix. Edit the local copies, not the templates.
-
-Useful commands:
-
-```bash
-make compose-down
-make compose-logs SERVICE=q15-agent
-make compose-ps
-```
-
-## Image-First Compose Deployment Example
-
-The canonical downstream image-first Compose example is
-[deploy/compose/docker-compose.image-first.yml](../deploy/compose/docker-compose.image-first.yml).
-Supporting notes live in [deploy/compose/README.md](../deploy/compose/README.md).
-
-This deployment-oriented example:
-
-- uses `image:` only, with no `build:`
-- accepts one `Q15_IMAGE_TAG` for all q15 services and defaults to `stable`
-- mounts persistent named volumes for `/workspace`, `/memory`, `/skills`, `/nix`,
-  `/var/lib/q15/agent`, and `/var/lib/q15/proxy`
-- mounts `agent-config.yaml`, `proxy-policy.yaml`, and `auth.json` at the exact runtime paths the
-  binaries expect
-- mounts provider and proxy secret files and resolves them via the `*_FILE` environment pattern
-- gates dependent services on proxy, executor, and Qdrant readiness checks
-
-Bring it up with:
-
-```bash
-make compose-secrets-init
-Q15_IMAGE_TAG=stable docker compose \
-  -f deploy/compose/docker-compose.image-first.yml up -d
-```
-
-`/workspace` may start empty in this example, but it is expected to persist long-term for one stack.
-For long-running deployments, keep that same storage attached across restarts and redeployments. The
-`/nix` mount is intentionally persistent and should not be treated as scratch space. A Docker named
-volume keeps both the bootstrap Nix runtime and the fetched store paths under `/nix`; an empty bind
-mount at `/nix` would hide the image-provided shell and `nix` installation instead of just clearing
-the cache.
-
-## Kubernetes Base
-
-A reusable Kustomize base lives under [deploy/kubernetes/base](../deploy/kubernetes/base).
-
-It includes:
-
-- Deployments for `q15-agent`, `q15-exec`, and `q15-proxy`
-- Services for `q15-exec` and `q15-proxy`
-- ConfigMap generators for agent config and proxy policy examples
-
-The canonical runtime images are:
-
-- `ghcr.io/q15co/q15-agent`
-- `ghcr.io/q15co/q15-exec`
-- `ghcr.io/q15co/q15-proxy`
-
-The checked-in manifests keep the moving GHCR `:main` tags as placeholders:
-
-- `ghcr.io/q15co/q15-agent:main`
-- `ghcr.io/q15co/q15-exec:main`
-- `ghcr.io/q15co/q15-proxy:main`
-
-It expects a separate deployment repo or overlay to provide:
-
-- image pinning and rollout policy
-- environment-specific namespaces and labels
-- Secrets
-- PVCs
-
-For long-running deployments, use `stable` for normal updates or replace the placeholders with one
-immutable DateVer across all three services. Treat `main` as a moving integration tag only.
-
-The supported Kubernetes model is one namespace per long-running q15 stack. One stack contains:
-
-- one `q15-agent`
-- one `q15-exec`
-- one `q15-proxy`
-- stack-local ConfigMaps and Secrets for agent config, proxy policy, `auth.json`, provider or API
-  keys, and runtime tokens
-- stack-owned persistent volumes for `/workspace`, `/memory`, `/skills`, `/nix`,
-  `/var/lib/q15/agent`, and `/var/lib/q15/proxy`
-
-`q15-workspace` is the durable project and working-state volume for that stack. A newly created
-stack may bind an empty `q15-workspace` PVC on first deployment, and that empty initial state still
-satisfies the runtime contract. Restarts and redeployments are expected to preserve that PVC so
-`/workspace` survives over time.
-
-The checked-in base already reflects that shape with `replicas: 1` for each deployment and
-namespace-scoped Services named `q15-exec` and `q15-proxy`. This matches the current exec session
-model: `q15-exec` supports multiple concurrent sessions within one pod, but session state is
-currently held in memory inside that pod. Keeping one exec pod per stack avoids cross-pod session
-routing complexity and keeps storage ownership local to the stack.
-
-The checked-in exec deployment uses `Recreate` rollouts so two exec pods never mount the same
-stack's `/nix` PVC during an update. Its init container seeds the PVC when the bootstrap runtime or
-floor profile is missing, or when the image's floor marker differs from the volume marker. The
-marker is written only after the seed copy succeeds. The `q15-exec` process then owns floor
-verification and repair from its image-local bootstrap copy before serving exec requests.
-
-A changed image floor marker therefore reseeds even a healthy existing volume. This deliberately
-replaces an in-place `nix profile upgrade --profile /nix/var/nix/profiles/q15-floor` on redeploy:
-the deployed image defines the floor. If the image and its bootstrap copy cannot provide every
-required floor binary, startup fails loudly and names the missing binary; the runtime marker is not
-advanced past a failed verification.
-
-Validate the base with:
-
-```bash
-kubectl kustomize deploy/kubernetes/base
-```
-
-The intended workflow is:
-
-1. This repo publishes `q15-agent`, `q15-exec`, and `q15-proxy` images to GHCR.
-1. A separate deployment repo pins those images and owns environment-specific overlays.
-1. The deployment repo rolls out the updated pod set.
-
-## Self-Hosted Updates And Rollbacks
-
-For Compose and Kubernetes alike:
-
-- Update by pulling the synchronized `stable` tag and rolling the stack.
-- Roll back by selecting the previous `YYYY.MM.DD.<run-number>` tag across all three services.
-- Preserve the existing persistent storage for `/workspace`, `/memory`, `/skills`, `/nix`,
-  `/var/lib/q15/agent`, and `/var/lib/q15/proxy` during normal upgrades and downgrades.
-
-### Memory write ownership
+### Memory Write Ownership
 
 Mount authored `/memory` writable in `q15-agent` and read-only in `q15-exec`. Agent file tools
 serialize authored changes. Postgres owns conversation state and requires durable storage and

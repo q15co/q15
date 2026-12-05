@@ -4,42 +4,26 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestQuadletGenerator(t *testing.T) {
-	generator := os.Getenv("Q15_TEST_QUADLET_GENERATOR")
-	if generator == "" {
-		t.Skip("set Q15_TEST_QUADLET_GENERATOR to validate with Podman's generator")
-	}
-	for _, name := range []string{"Q15", "Startup Check"} {
-		t.Run(name, func(t *testing.T) {
-			profile := testProfile()
-			profile.AgentName = name
-			dir := t.TempDir()
-			if _, err := profile.Render(dir); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, generator, "--user", "--dryrun")
-			cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
-			output, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("Quadlet generator: %v", err)
-			}
-			for _, service := range []string{"postgres", "proxy", "exec", "qdrant", "agent", "web"} {
-				_, generated, ok := strings.Cut(
-					string(output),
-					"---"+profile.resource(service)+".service---\n",
-				)
-				if !ok {
-					t.Fatalf("no generated %s service in:\n%s", service, output)
+	named := testProfile()
+	named.AgentName = "Startup Check"
+	hosted := hostedProfile()
+	hosted.AgentName = "Hosted Check"
+	for _, profile := range []Profile{testProfile(), named, hosted} {
+		t.Run(profile.AgentName, func(t *testing.T) {
+			generated := generateQuadletServices(t, profile)
+			for _, c := range profile.containers() {
+				if c.health.command == "" {
+					continue
 				}
-				generated, _, _ = strings.Cut(generated, "\n---")
-				unit := directives(t, []byte(generated))
+				service := c.service
+				unit := generated[profile.resource(service)+".service"]
 				if start := single(t, unit, "ExecStart"); !strings.Contains(
 					start,
 					"--sdnotify=healthy",
@@ -56,6 +40,76 @@ func TestQuadletGenerator(t *testing.T) {
 					t.Fatalf("web does not wait for agent startup: %v", unit["After"])
 				}
 			}
+			for _, c := range profile.containers() {
+				unit := generated[profile.resource(c.service)+".service"]
+				var want []string
+				for _, network := range c.networks {
+					if network == webNetwork {
+						want = append(want, "pasta:--splice-only")
+						continue
+					}
+					name := profile.resource(string(network))
+					want = append(want, name)
+					for _, directive := range []string{"After", "Requires"} {
+						if !slices.Contains(unit[directive], name+"-network.service") {
+							t.Errorf(
+								"%s %s misses %s: %v",
+								c.service,
+								directive,
+								name,
+								unit[directive],
+							)
+						}
+					}
+				}
+				if got := commandOptions(single(t, unit, "ExecStart"), "--network"); !slices.Equal(
+					got,
+					want,
+				) {
+					t.Errorf("%s networks = %v, want %v", c.service, got, want)
+				}
+			}
 		})
 	}
+}
+
+func generateQuadletServices(t *testing.T, profile Profile) map[string]map[string][]string {
+	t.Helper()
+	generator := os.Getenv("Q15_TEST_QUADLET_GENERATOR")
+	if generator == "" {
+		t.Skip("set Q15_TEST_QUADLET_GENERATOR to validate with Podman's generator")
+	}
+	dir := t.TempDir()
+	if _, err := profile.Render(dir); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, generator, "--user", "--dryrun")
+	cmd.Env = append(os.Environ(), "QUADLET_UNIT_DIRS="+dir)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Quadlet generator: %v\n%s", err, output)
+	}
+	units := make(map[string]map[string][]string)
+	for _, name := range profile.ServiceNames() {
+		_, unit, ok := strings.Cut(string(output), "---"+name+"---\n")
+		if !ok {
+			t.Fatalf("no generated %s service in:\n%s", name, output)
+		}
+		unit, _, _ = strings.Cut(unit, "\n---")
+		units[name] = directives(t, []byte(unit))
+	}
+	return units
+}
+
+func commandOptions(command, option string) []string {
+	fields := strings.Fields(command)
+	var values []string
+	for i, field := range fields {
+		if field == option && i+1 < len(fields) {
+			values = append(values, fields[i+1])
+		}
+	}
+	return values
 }

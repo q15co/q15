@@ -30,7 +30,7 @@ var requiredNixRuntimeMarkers = []string{
 }
 
 // requiredImageRuntimePathsBase are the architecture independent paths baked
-// into the exec image by docker/exec.Dockerfile. The nix-ld shim, its real
+// into the exec image by containers/exec.Containerfile. The nix-ld shim, its real
 // loader target, and the library directory let exec sessions start unpatched
 // distro-built ELF binaries; without them the first foreign ELF a session runs
 // fails.
@@ -43,7 +43,7 @@ var requiredImageRuntimePathsBase = []string{
 }
 
 // execImageLoaderPaths maps a Go architecture to the FHS path where the exec
-// image installs the nix-ld shim. The Dockerfile selects the same path from
+// image installs the nix-ld shim. The Containerfile selects the same path from
 // the build's target architecture, so an architecture missing here is one
 // whose image would place the shim where no binary looks for it.
 var execImageLoaderPaths = map[string]string{

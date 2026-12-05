@@ -179,27 +179,29 @@ func TestExecImageLoaderPathsMatchNixpkgs(t *testing.T) {
 	}
 }
 
-// loaderAssignment matches a loader name written into docker/exec.Dockerfile
+// loaderAssignment matches a loader name written into containers/exec.Containerfile
 // rather than derived at build time.
 var loaderAssignment = regexp.MustCompile(`LD_SO="ld-linux`)
 
-// TestExecDockerfileDerivesItsLoaderPath keeps the image build from going back
+// TestExecContainerfileDerivesItsLoaderPath keeps the image build from going back
 // to a hardcoded loader name, which is what produced an arm64 image the
 // aarch64 glibc could not satisfy.
-func TestExecDockerfileDerivesItsLoaderPath(t *testing.T) {
+func TestExecContainerfileDerivesItsLoaderPath(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "docker", "exec.Dockerfile"))
+	raw, err := os.ReadFile(
+		filepath.Join("..", "..", "..", "..", "containers", "exec.Containerfile"),
+	)
 	if err != nil {
-		t.Fatalf("ReadFile(exec.Dockerfile) error = %v", err)
+		t.Fatalf("ReadFile(exec.Containerfile) error = %v", err)
 	}
-	dockerfile := string(raw)
+	containerfile := string(raw)
 
-	if !strings.Contains(dockerfile, "dynamicLinker") {
-		t.Error("exec.Dockerfile no longer asks nixpkgs for the loader path")
+	if !strings.Contains(containerfile, "dynamicLinker") {
+		t.Error("exec.Containerfile no longer asks nixpkgs for the loader path")
 	}
-	if loaderAssignment.MatchString(dockerfile) {
-		t.Error("exec.Dockerfile assigns a loader file name instead of deriving it")
+	if loaderAssignment.MatchString(containerfile) {
+		t.Error("exec.Containerfile assigns a loader file name instead of deriving it")
 	}
 }
 

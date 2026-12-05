@@ -327,7 +327,7 @@ func isOllamaCloudBaseURL(raw string) bool {
 }
 
 // isLocalBaseURL reports whether the URL points at a loopback, private, or
-// link-local address, or a single-label Docker service or machine name, which
+// link-local address, or a single-label service or machine name, which
 // is how unauthenticated local inference and embedding servers appear in
 // Compose files and on developer machines. A host with a dot and a host that
 // parses as a public IP are reported as public. A URL with no parseable host
