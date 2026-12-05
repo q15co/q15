@@ -21,12 +21,7 @@ import (
 )
 
 // SchemaVersion is the policy schema version this package reads and writes.
-// Like the agent's configuration, the field is optional on read - a policy
-// written before it existed is a version-1 policy - and a policy written by a
-// build that understands a different shape is refused by name. A policy that is
-// half applied is a proxy whose rules nobody can reason about, so the file
-// carries its shape from the first install rather than after the first break.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // Config is the top-level structure loaded from the proxy policy file.
 type Config struct {
@@ -35,7 +30,8 @@ type Config struct {
 	// Validate.
 	SchemaVersion int `yaml:"schema_version,omitempty"`
 
-	Proxy Proxy `yaml:"proxy"`
+	Egress *Egress `yaml:"egress"`
+	Proxy  Proxy   `yaml:"proxy"`
 }
 
 // Proxy defines policy-owned runtime and request mutation settings.

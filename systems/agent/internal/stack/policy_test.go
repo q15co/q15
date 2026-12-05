@@ -29,6 +29,9 @@ func TestProxyPolicyYAMLNamesTheStacksOwnServices(t *testing.T) {
 	if cfg.SchemaVersion != policy.SchemaVersion {
 		t.Fatalf("SchemaVersion = %d, want %d", cfg.SchemaVersion, policy.SchemaVersion)
 	}
+	if len(cfg.Egress.Deny) != 0 || len(cfg.Egress.Tunnel) != 0 {
+		t.Fatalf("expected open egress, got %#v", cfg.Egress)
+	}
 	wantNoProxy := []string{"localhost", "127.0.0.1", "::1", "demo-two-proxy", "demo-two-exec"}
 	if !slices.Equal(cfg.Proxy.NoProxy, wantNoProxy) {
 		t.Fatalf("no_proxy = %v, want %v", cfg.Proxy.NoProxy, wantNoProxy)
@@ -62,11 +65,18 @@ func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode %s: %v", path, err)
 	}
+	if err := want.Validate(); err != nil {
+		t.Fatalf("validate %s: %v", path, err)
+	}
 
 	profile := DefaultProfile("1.2.3", "/state")
 	got, err := profile.ProxyPolicy()
 	if err != nil {
 		t.Fatalf("ProxyPolicy() error = %v", err)
+	}
+	if got.SchemaVersion != want.SchemaVersion || len(got.Egress.Deny) != len(want.Egress.Deny) ||
+		len(got.Egress.Tunnel) != len(want.Egress.Tunnel) {
+		t.Fatalf("rendered egress = %#v, shipped egress = %#v", got.Egress, want.Egress)
 	}
 
 	if len(got.Proxy.Rules) != len(want.Proxy.Rules) ||

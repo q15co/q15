@@ -57,6 +57,154 @@ func (*GetRuntimeInfoRequest) Descriptor() ([]byte, []int) {
 	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{0}
 }
 
+type TakeRefusalsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TraceToken    string                 `protobuf:"bytes,1,opt,name=trace_token,json=traceToken,proto3" json:"trace_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TakeRefusalsRequest) Reset() {
+	*x = TakeRefusalsRequest{}
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TakeRefusalsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TakeRefusalsRequest) ProtoMessage() {}
+
+func (x *TakeRefusalsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TakeRefusalsRequest.ProtoReflect.Descriptor instead.
+func (*TakeRefusalsRequest) Descriptor() ([]byte, []int) {
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *TakeRefusalsRequest) GetTraceToken() string {
+	if x != nil {
+		return x.TraceToken
+	}
+	return ""
+}
+
+type TakeRefusalsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Refusals      []*Refusal             `protobuf:"bytes,1,rep,name=refusals,proto3" json:"refusals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TakeRefusalsResponse) Reset() {
+	*x = TakeRefusalsResponse{}
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TakeRefusalsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TakeRefusalsResponse) ProtoMessage() {}
+
+func (x *TakeRefusalsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TakeRefusalsResponse.ProtoReflect.Descriptor instead.
+func (*TakeRefusalsResponse) Descriptor() ([]byte, []int) {
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *TakeRefusalsResponse) GetRefusals() []*Refusal {
+	if x != nil {
+		return x.Refusals
+	}
+	return nil
+}
+
+type Refusal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Destination   string                 `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Rule          string                 `protobuf:"bytes,3,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Refusal) Reset() {
+	*x = Refusal{}
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Refusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Refusal) ProtoMessage() {}
+
+func (x *Refusal) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Refusal.ProtoReflect.Descriptor instead.
+func (*Refusal) Descriptor() ([]byte, []int) {
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Refusal) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *Refusal) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *Refusal) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
 type RuntimeCapability struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -67,7 +215,7 @@ type RuntimeCapability struct {
 
 func (x *RuntimeCapability) Reset() {
 	*x = RuntimeCapability{}
-	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[1]
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79,7 +227,7 @@ func (x *RuntimeCapability) String() string {
 func (*RuntimeCapability) ProtoMessage() {}
 
 func (x *RuntimeCapability) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[1]
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -92,7 +240,7 @@ func (x *RuntimeCapability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeCapability.ProtoReflect.Descriptor instead.
 func (*RuntimeCapability) Descriptor() ([]byte, []int) {
-	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{1}
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *RuntimeCapability) GetName() string {
@@ -125,7 +273,7 @@ type GetRuntimeInfoResponse struct {
 
 func (x *GetRuntimeInfoResponse) Reset() {
 	*x = GetRuntimeInfoResponse{}
-	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[2]
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -137,7 +285,7 @@ func (x *GetRuntimeInfoResponse) String() string {
 func (*GetRuntimeInfoResponse) ProtoMessage() {}
 
 func (x *GetRuntimeInfoResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[2]
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -150,7 +298,7 @@ func (x *GetRuntimeInfoResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimeInfoResponse.ProtoReflect.Descriptor instead.
 func (*GetRuntimeInfoResponse) Descriptor() ([]byte, []int) {
-	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{2}
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetRuntimeInfoResponse) GetServiceVersion() string {
@@ -214,7 +362,16 @@ var File_q15_proxy_v1_proxy_proto protoreflect.FileDescriptor
 const file_q15_proxy_v1_proxy_proto_rawDesc = "" +
 	"\n" +
 	"\x18q15/proxy/v1/proxy.proto\x12\fq15.proxy.v1\"\x17\n" +
-	"\x15GetRuntimeInfoRequest\"A\n" +
+	"\x15GetRuntimeInfoRequest\"6\n" +
+	"\x13TakeRefusalsRequest\x12\x1f\n" +
+	"\vtrace_token\x18\x01 \x01(\tR\n" +
+	"traceToken\"I\n" +
+	"\x14TakeRefusalsResponse\x121\n" +
+	"\brefusals\x18\x01 \x03(\v2\x15.q15.proxy.v1.RefusalR\brefusals\"S\n" +
+	"\aRefusal\x12 \n" +
+	"\vdestination\x18\x01 \x01(\tR\vdestination\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
+	"\x04rule\x18\x03 \x01(\tR\x04rule\"A\n" +
 	"\x11RuntimeCapability\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\"\xe3\x03\n" +
@@ -230,9 +387,10 @@ const file_q15_proxy_v1_proxy_proto_rawDesc = "" +
 	"\fcapabilities\x18\b \x03(\v2\x1f.q15.proxy.v1.RuntimeCapabilityR\fcapabilities\x1a<\n" +
 	"\x0eEnvValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012k\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xc2\x01\n" +
 	"\fProxyService\x12[\n" +
-	"\x0eGetRuntimeInfo\x12#.q15.proxy.v1.GetRuntimeInfoRequest\x1a$.q15.proxy.v1.GetRuntimeInfoResponseB:Z8github.com/q15co/q15/libs/proxy-contract/proxypb;proxypbb\x06proto3"
+	"\x0eGetRuntimeInfo\x12#.q15.proxy.v1.GetRuntimeInfoRequest\x1a$.q15.proxy.v1.GetRuntimeInfoResponse\x12U\n" +
+	"\fTakeRefusals\x12!.q15.proxy.v1.TakeRefusalsRequest\x1a\".q15.proxy.v1.TakeRefusalsResponseB:Z8github.com/q15co/q15/libs/proxy-contract/proxypb;proxypbb\x06proto3"
 
 var (
 	file_q15_proxy_v1_proxy_proto_rawDescOnce sync.Once
@@ -246,23 +404,29 @@ func file_q15_proxy_v1_proxy_proto_rawDescGZIP() []byte {
 	return file_q15_proxy_v1_proxy_proto_rawDescData
 }
 
-var file_q15_proxy_v1_proxy_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_q15_proxy_v1_proxy_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_q15_proxy_v1_proxy_proto_goTypes = []any{
 	(*GetRuntimeInfoRequest)(nil),  // 0: q15.proxy.v1.GetRuntimeInfoRequest
-	(*RuntimeCapability)(nil),      // 1: q15.proxy.v1.RuntimeCapability
-	(*GetRuntimeInfoResponse)(nil), // 2: q15.proxy.v1.GetRuntimeInfoResponse
-	nil,                            // 3: q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
+	(*TakeRefusalsRequest)(nil),    // 1: q15.proxy.v1.TakeRefusalsRequest
+	(*TakeRefusalsResponse)(nil),   // 2: q15.proxy.v1.TakeRefusalsResponse
+	(*Refusal)(nil),                // 3: q15.proxy.v1.Refusal
+	(*RuntimeCapability)(nil),      // 4: q15.proxy.v1.RuntimeCapability
+	(*GetRuntimeInfoResponse)(nil), // 5: q15.proxy.v1.GetRuntimeInfoResponse
+	nil,                            // 6: q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
 }
 var file_q15_proxy_v1_proxy_proto_depIdxs = []int32{
-	3, // 0: q15.proxy.v1.GetRuntimeInfoResponse.env_values:type_name -> q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
-	1, // 1: q15.proxy.v1.GetRuntimeInfoResponse.capabilities:type_name -> q15.proxy.v1.RuntimeCapability
-	0, // 2: q15.proxy.v1.ProxyService.GetRuntimeInfo:input_type -> q15.proxy.v1.GetRuntimeInfoRequest
-	2, // 3: q15.proxy.v1.ProxyService.GetRuntimeInfo:output_type -> q15.proxy.v1.GetRuntimeInfoResponse
-	3, // [3:4] is the sub-list for method output_type
-	2, // [2:3] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	3, // 0: q15.proxy.v1.TakeRefusalsResponse.refusals:type_name -> q15.proxy.v1.Refusal
+	6, // 1: q15.proxy.v1.GetRuntimeInfoResponse.env_values:type_name -> q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
+	4, // 2: q15.proxy.v1.GetRuntimeInfoResponse.capabilities:type_name -> q15.proxy.v1.RuntimeCapability
+	0, // 3: q15.proxy.v1.ProxyService.GetRuntimeInfo:input_type -> q15.proxy.v1.GetRuntimeInfoRequest
+	1, // 4: q15.proxy.v1.ProxyService.TakeRefusals:input_type -> q15.proxy.v1.TakeRefusalsRequest
+	5, // 5: q15.proxy.v1.ProxyService.GetRuntimeInfo:output_type -> q15.proxy.v1.GetRuntimeInfoResponse
+	2, // 6: q15.proxy.v1.ProxyService.TakeRefusals:output_type -> q15.proxy.v1.TakeRefusalsResponse
+	5, // [5:7] is the sub-list for method output_type
+	3, // [3:5] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_q15_proxy_v1_proxy_proto_init() }
@@ -276,7 +440,7 @@ func file_q15_proxy_v1_proxy_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_q15_proxy_v1_proxy_proto_rawDesc), len(file_q15_proxy_v1_proxy_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

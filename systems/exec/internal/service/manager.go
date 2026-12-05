@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/q15co/q15/libs/exec-contract/execpb"
+	"github.com/q15co/q15/libs/proxy-contract/proxypb"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -24,6 +26,7 @@ type ManagerConfig struct {
 	DefaultWorkingDir string
 	DefaultEnv        []string
 	Executor          Executor
+	TakeProxyRefusals func(context.Context, string) ([]*proxypb.Refusal, error)
 }
 
 // Manager owns concurrent session state for the gRPC service.
@@ -31,6 +34,7 @@ type Manager struct {
 	executor          Executor
 	defaultWorkingDir string
 	defaultEnv        []string
+	takeProxyRefusals func(context.Context, string) ([]*proxypb.Refusal, error)
 
 	mu       sync.RWMutex
 	sessions map[string]*managedSession
@@ -44,6 +48,7 @@ type managedSession struct {
 	workingDir string
 
 	process *RunningCommand
+	trace   string
 
 	mu                sync.Mutex
 	cond              *sync.Cond
@@ -56,6 +61,7 @@ type managedSession struct {
 	exitCode          int32
 	hasExitCode       bool
 	terminationReason string
+	proxyRefusals     []*execpb.ProxyRefusal
 	terminateForce    bool
 	events            []*execpb.SessionEvent
 	nextEventIndex    int64
@@ -74,6 +80,7 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		executor:          cfg.Executor,
 		defaultWorkingDir: cfg.DefaultWorkingDir,
 		defaultEnv:        append([]string(nil), cfg.DefaultEnv...),
+		takeProxyRefusals: cfg.TakeProxyRefusals,
 		sessions:          make(map[string]*managedSession),
 	}, nil
 }
@@ -96,11 +103,16 @@ func (m *Manager) StartSession(
 		workingDir = m.defaultWorkingDir
 	}
 
+	env := append([]string(nil), m.defaultEnv...)
+	var trace string
+	if m.takeProxyRefusals != nil {
+		trace = traceProxyEnv(env)
+	}
 	process, err := m.executor.Start(ctx, CommandRequest{
 		Command:    command,
 		Packages:   packages,
 		WorkingDir: workingDir,
-		Env:        append([]string(nil), m.defaultEnv...),
+		Env:        env,
 	})
 	if err != nil {
 		return nil, err
@@ -114,6 +126,7 @@ func (m *Manager) StartSession(
 		packages:   append([]string(nil), packages...),
 		workingDir: workingDir,
 		process:    process,
+		trace:      trace,
 		stdinOpen:  keepStdinOpen && process.Stdin != nil,
 		state:      execpb.SessionState_SESSION_STATE_RUNNING,
 		startedAt:  now,
@@ -327,6 +340,7 @@ func (m *Manager) waitForExit(session *managedSession) {
 	err := session.process.Wait()
 	session.streams.Wait()
 	exitCode, hasExitCode := exitCodeFromWait(err)
+	refusals := m.sessionProxyRefusals(session.trace)
 
 	session.mu.Lock()
 	defer session.mu.Unlock()
@@ -334,6 +348,7 @@ func (m *Manager) waitForExit(session *managedSession) {
 	session.finishedAt = time.Now().UTC()
 	session.exitCode = exitCode
 	session.hasExitCode = hasExitCode
+	session.proxyRefusals = refusals
 
 	if session.state == execpb.SessionState_SESSION_STATE_TERMINATING {
 		session.state = execpb.SessionState_SESSION_STATE_TERMINATED
@@ -437,6 +452,9 @@ func (s *managedSession) snapshotLocked() *execpb.Session {
 		HasExitCode:       s.hasExitCode,
 		ExitCode:          s.exitCode,
 		TerminationReason: s.terminationReason,
+	}
+	for _, refusal := range s.proxyRefusals {
+		session.ProxyRefusals = append(session.ProxyRefusals, proto.CloneOf(refusal))
 	}
 	if !s.startedAt.IsZero() {
 		session.StartedAt = timestamppb.New(s.startedAt)

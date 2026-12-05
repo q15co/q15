@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	ProxyService_GetRuntimeInfo_FullMethodName = "/q15.proxy.v1.ProxyService/GetRuntimeInfo"
+	ProxyService_TakeRefusals_FullMethodName   = "/q15.proxy.v1.ProxyService/TakeRefusals"
 )
 
 // ProxyServiceClient is the client API for ProxyService service.
@@ -27,6 +28,7 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type ProxyServiceClient interface {
 	GetRuntimeInfo(ctx context.Context, in *GetRuntimeInfoRequest, opts ...grpc.CallOption) (*GetRuntimeInfoResponse, error)
+	TakeRefusals(ctx context.Context, in *TakeRefusalsRequest, opts ...grpc.CallOption) (*TakeRefusalsResponse, error)
 }
 
 type proxyServiceClient struct {
@@ -47,11 +49,22 @@ func (c *proxyServiceClient) GetRuntimeInfo(ctx context.Context, in *GetRuntimeI
 	return out, nil
 }
 
+func (c *proxyServiceClient) TakeRefusals(ctx context.Context, in *TakeRefusalsRequest, opts ...grpc.CallOption) (*TakeRefusalsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TakeRefusalsResponse)
+	err := c.cc.Invoke(ctx, ProxyService_TakeRefusals_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ProxyServiceServer is the server API for ProxyService service.
 // All implementations must embed UnimplementedProxyServiceServer
 // for forward compatibility.
 type ProxyServiceServer interface {
 	GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error)
+	TakeRefusals(context.Context, *TakeRefusalsRequest) (*TakeRefusalsResponse, error)
 	mustEmbedUnimplementedProxyServiceServer()
 }
 
@@ -64,6 +77,9 @@ type UnimplementedProxyServiceServer struct{}
 
 func (UnimplementedProxyServiceServer) GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetRuntimeInfo not implemented")
+}
+func (UnimplementedProxyServiceServer) TakeRefusals(context.Context, *TakeRefusalsRequest) (*TakeRefusalsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method TakeRefusals not implemented")
 }
 func (UnimplementedProxyServiceServer) mustEmbedUnimplementedProxyServiceServer() {}
 func (UnimplementedProxyServiceServer) testEmbeddedByValue()                      {}
@@ -104,6 +120,24 @@ func _ProxyService_GetRuntimeInfo_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProxyService_TakeRefusals_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TakeRefusalsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ProxyServiceServer).TakeRefusals(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ProxyService_TakeRefusals_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ProxyServiceServer).TakeRefusals(ctx, req.(*TakeRefusalsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ProxyService_ServiceDesc is the grpc.ServiceDesc for ProxyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -114,6 +148,10 @@ var ProxyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetRuntimeInfo",
 			Handler:    _ProxyService_GetRuntimeInfo_Handler,
+		},
+		{
+			MethodName: "TakeRefusals",
+			Handler:    _ProxyService_TakeRefusals_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

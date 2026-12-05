@@ -6,7 +6,10 @@ import (
 	"strings"
 
 	"github.com/q15co/q15/libs/proxy-contract/proxypb"
+	"github.com/q15co/q15/libs/proxy-contract/proxytrace"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // RuntimeInfo describes service-owned runtime metadata exposed over gRPC.
@@ -18,6 +21,7 @@ type RuntimeInfo struct {
 	CACertPEM            []byte
 	EnvValues            map[string]string
 	PolicyRevision       string
+	TakeRefusals         func(string) []*proxypb.Refusal
 }
 
 // GRPCServer implements the proxy admin API.
@@ -64,8 +68,23 @@ func (s *GRPCServer) GetRuntimeInfo(
 			{Name: "mitm", Enabled: true},
 			{Name: "env_placeholders", Enabled: true},
 			{Name: "persistent_ca", Enabled: true},
+			{Name: proxytrace.Capability, Enabled: s.info.TakeRefusals != nil},
 		},
 	}, nil
+}
+
+// TakeRefusals returns proxy diagnostics associated with one command.
+func (s *GRPCServer) TakeRefusals(
+	_ context.Context,
+	req *proxypb.TakeRefusalsRequest,
+) (*proxypb.TakeRefusalsResponse, error) {
+	if !proxytrace.ValidToken(req.GetTraceToken()) {
+		return nil, status.Error(codes.InvalidArgument, "invalid trace token")
+	}
+	if s.info.TakeRefusals == nil {
+		return &proxypb.TakeRefusalsResponse{}, nil
+	}
+	return &proxypb.TakeRefusalsResponse{Refusals: s.info.TakeRefusals(req.GetTraceToken())}, nil
 }
 
 func cloneStringMap(values map[string]string) map[string]string {

@@ -368,18 +368,25 @@ completed batches and the next `embed_sync` re-embeds only the remainder.
 
 ## Proxy Policy
 
-Keep the proxy file focused on policy and secret-backed request mutation.
+Proxy policy controls destination rules and secret-backed request mutations. Use `q15 proxy-policy`
+to print a starter policy and `q15 proxy-policy --check PATH` to validate edits. Restart `q15-proxy`
+to load the updated file, then restart `q15-exec` to refresh its proxy profile.
 
-The file's schema is defined once, in `libs/proxy-contract/policy`, and both sides of it use that
-package: the proxy reads and resolves a policy, and the CLI renders one for a stack from the same
-deployment profile it renders the units and the agent config from. The file declares its shape with
-`schema_version`; an absent field reads as version 1, and a version this build does not understand
-is refused rather than partly applied.
+Schema version 2 requires `egress`. Set `egress: {}` to allow all destinations. Add rules under
+`egress.deny` with a name, `match_hosts`, and optional `ports`. Rules apply to HTTP and CONNECT.
+Ports default to 80 and 443. A host such as `*.example.com` matches one subdomain label.
+
+Each `egress.tunnel` entry names one exact `host`, one `port`, and a `reason`. A matching CONNECT
+opens a raw TCP tunnel and logs its duration and byte counts. A matching deny rule takes precedence.
+Policy refusals return `403` with `X-Q15-Proxy-Error: destination_denied` and identify the matching
+rule.
 
 Example:
 
 ```yaml
-schema_version: 1
+schema_version: 2
+
+egress: {}
 
 proxy:
   no_proxy:

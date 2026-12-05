@@ -455,6 +455,7 @@ type Session struct {
 	ExitCode          int32                  `protobuf:"varint,10,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	HasExitCode       bool                   `protobuf:"varint,11,opt,name=has_exit_code,json=hasExitCode,proto3" json:"has_exit_code,omitempty"`
 	TerminationReason string                 `protobuf:"bytes,12,opt,name=termination_reason,json=terminationReason,proto3" json:"termination_reason,omitempty"`
+	ProxyRefusals     []*ProxyRefusal        `protobuf:"bytes,13,rep,name=proxy_refusals,json=proxyRefusals,proto3" json:"proxy_refusals,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -573,6 +574,73 @@ func (x *Session) GetTerminationReason() string {
 	return ""
 }
 
+func (x *Session) GetProxyRefusals() []*ProxyRefusal {
+	if x != nil {
+		return x.ProxyRefusals
+	}
+	return nil
+}
+
+type ProxyRefusal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Destination   string                 `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
+	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Rule          string                 `protobuf:"bytes,3,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProxyRefusal) Reset() {
+	*x = ProxyRefusal{}
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProxyRefusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProxyRefusal) ProtoMessage() {}
+
+func (x *ProxyRefusal) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProxyRefusal.ProtoReflect.Descriptor instead.
+func (*ProxyRefusal) Descriptor() ([]byte, []int) {
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ProxyRefusal) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *ProxyRefusal) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *ProxyRefusal) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
 type StartSessionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Command       string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
@@ -585,7 +653,7 @@ type StartSessionRequest struct {
 
 func (x *StartSessionRequest) Reset() {
 	*x = StartSessionRequest{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[6]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -597,7 +665,7 @@ func (x *StartSessionRequest) String() string {
 func (*StartSessionRequest) ProtoMessage() {}
 
 func (x *StartSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[6]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -610,7 +678,7 @@ func (x *StartSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartSessionRequest.ProtoReflect.Descriptor instead.
 func (*StartSessionRequest) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{6}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StartSessionRequest) GetCommand() string {
@@ -650,7 +718,7 @@ type StartSessionResponse struct {
 
 func (x *StartSessionResponse) Reset() {
 	*x = StartSessionResponse{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[7]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -662,7 +730,7 @@ func (x *StartSessionResponse) String() string {
 func (*StartSessionResponse) ProtoMessage() {}
 
 func (x *StartSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[7]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -675,7 +743,7 @@ func (x *StartSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartSessionResponse.ProtoReflect.Descriptor instead.
 func (*StartSessionResponse) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{7}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StartSessionResponse) GetSession() *Session {
@@ -694,7 +762,7 @@ type GetSessionRequest struct {
 
 func (x *GetSessionRequest) Reset() {
 	*x = GetSessionRequest{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[8]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -706,7 +774,7 @@ func (x *GetSessionRequest) String() string {
 func (*GetSessionRequest) ProtoMessage() {}
 
 func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[8]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -719,7 +787,7 @@ func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSessionRequest.ProtoReflect.Descriptor instead.
 func (*GetSessionRequest) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{8}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetSessionRequest) GetSessionId() string {
@@ -738,7 +806,7 @@ type GetSessionResponse struct {
 
 func (x *GetSessionResponse) Reset() {
 	*x = GetSessionResponse{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[9]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +818,7 @@ func (x *GetSessionResponse) String() string {
 func (*GetSessionResponse) ProtoMessage() {}
 
 func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[9]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +831,7 @@ func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSessionResponse.ProtoReflect.Descriptor instead.
 func (*GetSessionResponse) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{9}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetSessionResponse) GetSession() *Session {
@@ -781,7 +849,7 @@ type ListSessionsRequest struct {
 
 func (x *ListSessionsRequest) Reset() {
 	*x = ListSessionsRequest{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[10]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -793,7 +861,7 @@ func (x *ListSessionsRequest) String() string {
 func (*ListSessionsRequest) ProtoMessage() {}
 
 func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[10]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +874,7 @@ func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{10}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{11}
 }
 
 type ListSessionsResponse struct {
@@ -818,7 +886,7 @@ type ListSessionsResponse struct {
 
 func (x *ListSessionsResponse) Reset() {
 	*x = ListSessionsResponse{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[11]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -830,7 +898,7 @@ func (x *ListSessionsResponse) String() string {
 func (*ListSessionsResponse) ProtoMessage() {}
 
 func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[11]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -843,7 +911,7 @@ func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{11}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListSessionsResponse) GetSessions() []*Session {
@@ -863,7 +931,7 @@ type WatchSessionRequest struct {
 
 func (x *WatchSessionRequest) Reset() {
 	*x = WatchSessionRequest{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[12]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -875,7 +943,7 @@ func (x *WatchSessionRequest) String() string {
 func (*WatchSessionRequest) ProtoMessage() {}
 
 func (x *WatchSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[12]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -888,7 +956,7 @@ func (x *WatchSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSessionRequest.ProtoReflect.Descriptor instead.
 func (*WatchSessionRequest) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{12}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WatchSessionRequest) GetSessionId() string {
@@ -914,7 +982,7 @@ type WatchSessionResponse struct {
 
 func (x *WatchSessionResponse) Reset() {
 	*x = WatchSessionResponse{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[13]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -926,7 +994,7 @@ func (x *WatchSessionResponse) String() string {
 func (*WatchSessionResponse) ProtoMessage() {}
 
 func (x *WatchSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[13]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -939,7 +1007,7 @@ func (x *WatchSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSessionResponse.ProtoReflect.Descriptor instead.
 func (*WatchSessionResponse) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{13}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WatchSessionResponse) GetEvent() *SessionEvent {
@@ -960,7 +1028,7 @@ type WriteSessionStdinRequest struct {
 
 func (x *WriteSessionStdinRequest) Reset() {
 	*x = WriteSessionStdinRequest{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[14]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -972,7 +1040,7 @@ func (x *WriteSessionStdinRequest) String() string {
 func (*WriteSessionStdinRequest) ProtoMessage() {}
 
 func (x *WriteSessionStdinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[14]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -985,7 +1053,7 @@ func (x *WriteSessionStdinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteSessionStdinRequest.ProtoReflect.Descriptor instead.
 func (*WriteSessionStdinRequest) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{14}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WriteSessionStdinRequest) GetSessionId() string {
@@ -1019,7 +1087,7 @@ type WriteSessionStdinResponse struct {
 
 func (x *WriteSessionStdinResponse) Reset() {
 	*x = WriteSessionStdinResponse{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[15]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1031,7 +1099,7 @@ func (x *WriteSessionStdinResponse) String() string {
 func (*WriteSessionStdinResponse) ProtoMessage() {}
 
 func (x *WriteSessionStdinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[15]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1044,7 +1112,7 @@ func (x *WriteSessionStdinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteSessionStdinResponse.ProtoReflect.Descriptor instead.
 func (*WriteSessionStdinResponse) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{15}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WriteSessionStdinResponse) GetSession() *Session {
@@ -1071,7 +1139,7 @@ type TerminateSessionRequest struct {
 
 func (x *TerminateSessionRequest) Reset() {
 	*x = TerminateSessionRequest{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[16]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1083,7 +1151,7 @@ func (x *TerminateSessionRequest) String() string {
 func (*TerminateSessionRequest) ProtoMessage() {}
 
 func (x *TerminateSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[16]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1096,7 +1164,7 @@ func (x *TerminateSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminateSessionRequest.ProtoReflect.Descriptor instead.
 func (*TerminateSessionRequest) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{16}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TerminateSessionRequest) GetSessionId() string {
@@ -1122,7 +1190,7 @@ type TerminateSessionResponse struct {
 
 func (x *TerminateSessionResponse) Reset() {
 	*x = TerminateSessionResponse{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[17]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1134,7 +1202,7 @@ func (x *TerminateSessionResponse) String() string {
 func (*TerminateSessionResponse) ProtoMessage() {}
 
 func (x *TerminateSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[17]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1147,7 +1215,7 @@ func (x *TerminateSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminateSessionResponse.ProtoReflect.Descriptor instead.
 func (*TerminateSessionResponse) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{17}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TerminateSessionResponse) GetSession() *Session {
@@ -1176,7 +1244,7 @@ type SessionEvent struct {
 
 func (x *SessionEvent) Reset() {
 	*x = SessionEvent{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[18]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1188,7 +1256,7 @@ func (x *SessionEvent) String() string {
 func (*SessionEvent) ProtoMessage() {}
 
 func (x *SessionEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[18]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1201,7 +1269,7 @@ func (x *SessionEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionEvent.ProtoReflect.Descriptor instead.
 func (*SessionEvent) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{18}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SessionEvent) GetEventIndex() int64 {
@@ -1328,7 +1396,7 @@ type SessionStarted struct {
 
 func (x *SessionStarted) Reset() {
 	*x = SessionStarted{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[19]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1340,7 +1408,7 @@ func (x *SessionStarted) String() string {
 func (*SessionStarted) ProtoMessage() {}
 
 func (x *SessionStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[19]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1353,7 +1421,7 @@ func (x *SessionStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionStarted.ProtoReflect.Descriptor instead.
 func (*SessionStarted) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{19}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SessionStarted) GetSessionId() string {
@@ -1372,7 +1440,7 @@ type SessionOutput struct {
 
 func (x *SessionOutput) Reset() {
 	*x = SessionOutput{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[20]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1452,7 @@ func (x *SessionOutput) String() string {
 func (*SessionOutput) ProtoMessage() {}
 
 func (x *SessionOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[20]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1465,7 @@ func (x *SessionOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionOutput.ProtoReflect.Descriptor instead.
 func (*SessionOutput) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{20}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SessionOutput) GetData() []byte {
@@ -1415,7 +1483,7 @@ type SessionStdinClosed struct {
 
 func (x *SessionStdinClosed) Reset() {
 	*x = SessionStdinClosed{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[21]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1427,7 +1495,7 @@ func (x *SessionStdinClosed) String() string {
 func (*SessionStdinClosed) ProtoMessage() {}
 
 func (x *SessionStdinClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[21]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1440,7 +1508,7 @@ func (x *SessionStdinClosed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionStdinClosed.ProtoReflect.Descriptor instead.
 func (*SessionStdinClosed) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{21}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{22}
 }
 
 type SessionExited struct {
@@ -1452,7 +1520,7 @@ type SessionExited struct {
 
 func (x *SessionExited) Reset() {
 	*x = SessionExited{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[22]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1464,7 +1532,7 @@ func (x *SessionExited) String() string {
 func (*SessionExited) ProtoMessage() {}
 
 func (x *SessionExited) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[22]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1477,7 +1545,7 @@ func (x *SessionExited) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionExited.ProtoReflect.Descriptor instead.
 func (*SessionExited) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{22}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SessionExited) GetExitCode() int32 {
@@ -1497,7 +1565,7 @@ type SessionTerminated struct {
 
 func (x *SessionTerminated) Reset() {
 	*x = SessionTerminated{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1509,7 +1577,7 @@ func (x *SessionTerminated) String() string {
 func (*SessionTerminated) ProtoMessage() {}
 
 func (x *SessionTerminated) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1522,7 +1590,7 @@ func (x *SessionTerminated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionTerminated.ProtoReflect.Descriptor instead.
 func (*SessionTerminated) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{23}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SessionTerminated) GetReason() string {
@@ -1574,7 +1642,7 @@ const file_q15_exec_v1_execution_proto_rawDesc = "" +
 	"\tmedia_dir\x18\t \x01(\tR\bmediaDir\x12.\n" +
 	"\x13exec_floor_commands\x18\n" +
 	" \x03(\tR\x11execFloorCommands\x12;\n" +
-	"\tresources\x18\v \x01(\v2\x1d.q15.exec.v1.RuntimeResourcesR\tresources\"\xe1\x03\n" +
+	"\tresources\x18\v \x01(\v2\x1d.q15.exec.v1.RuntimeResourcesR\tresources\"\xa3\x04\n" +
 	"\aSession\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
@@ -1593,7 +1661,12 @@ const file_q15_exec_v1_execution_proto_rawDesc = "" +
 	"\texit_code\x18\n" +
 	" \x01(\x05R\bexitCode\x12\"\n" +
 	"\rhas_exit_code\x18\v \x01(\bR\vhasExitCode\x12-\n" +
-	"\x12termination_reason\x18\f \x01(\tR\x11terminationReason\"\x94\x01\n" +
+	"\x12termination_reason\x18\f \x01(\tR\x11terminationReason\x12@\n" +
+	"\x0eproxy_refusals\x18\r \x03(\v2\x19.q15.exec.v1.ProxyRefusalR\rproxyRefusals\"X\n" +
+	"\fProxyRefusal\x12 \n" +
+	"\vdestination\x18\x01 \x01(\tR\vdestination\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
+	"\x04rule\x18\x03 \x01(\tR\x04rule\"\x94\x01\n" +
 	"\x13StartSessionRequest\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x1a\n" +
 	"\bpackages\x18\x02 \x03(\tR\bpackages\x12\x1f\n" +
@@ -1687,7 +1760,7 @@ func file_q15_exec_v1_execution_proto_rawDescGZIP() []byte {
 }
 
 var file_q15_exec_v1_execution_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_q15_exec_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_q15_exec_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_q15_exec_v1_execution_proto_goTypes = []any{
 	(SessionState)(0),                 // 0: q15.exec.v1.SessionState
 	(*GetRuntimeInfoRequest)(nil),     // 1: q15.exec.v1.GetRuntimeInfoRequest
@@ -1696,65 +1769,67 @@ var file_q15_exec_v1_execution_proto_goTypes = []any{
 	(*RuntimeResources)(nil),          // 4: q15.exec.v1.RuntimeResources
 	(*GetRuntimeInfoResponse)(nil),    // 5: q15.exec.v1.GetRuntimeInfoResponse
 	(*Session)(nil),                   // 6: q15.exec.v1.Session
-	(*StartSessionRequest)(nil),       // 7: q15.exec.v1.StartSessionRequest
-	(*StartSessionResponse)(nil),      // 8: q15.exec.v1.StartSessionResponse
-	(*GetSessionRequest)(nil),         // 9: q15.exec.v1.GetSessionRequest
-	(*GetSessionResponse)(nil),        // 10: q15.exec.v1.GetSessionResponse
-	(*ListSessionsRequest)(nil),       // 11: q15.exec.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),      // 12: q15.exec.v1.ListSessionsResponse
-	(*WatchSessionRequest)(nil),       // 13: q15.exec.v1.WatchSessionRequest
-	(*WatchSessionResponse)(nil),      // 14: q15.exec.v1.WatchSessionResponse
-	(*WriteSessionStdinRequest)(nil),  // 15: q15.exec.v1.WriteSessionStdinRequest
-	(*WriteSessionStdinResponse)(nil), // 16: q15.exec.v1.WriteSessionStdinResponse
-	(*TerminateSessionRequest)(nil),   // 17: q15.exec.v1.TerminateSessionRequest
-	(*TerminateSessionResponse)(nil),  // 18: q15.exec.v1.TerminateSessionResponse
-	(*SessionEvent)(nil),              // 19: q15.exec.v1.SessionEvent
-	(*SessionStarted)(nil),            // 20: q15.exec.v1.SessionStarted
-	(*SessionOutput)(nil),             // 21: q15.exec.v1.SessionOutput
-	(*SessionStdinClosed)(nil),        // 22: q15.exec.v1.SessionStdinClosed
-	(*SessionExited)(nil),             // 23: q15.exec.v1.SessionExited
-	(*SessionTerminated)(nil),         // 24: q15.exec.v1.SessionTerminated
-	(*timestamppb.Timestamp)(nil),     // 25: google.protobuf.Timestamp
+	(*ProxyRefusal)(nil),              // 7: q15.exec.v1.ProxyRefusal
+	(*StartSessionRequest)(nil),       // 8: q15.exec.v1.StartSessionRequest
+	(*StartSessionResponse)(nil),      // 9: q15.exec.v1.StartSessionResponse
+	(*GetSessionRequest)(nil),         // 10: q15.exec.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),        // 11: q15.exec.v1.GetSessionResponse
+	(*ListSessionsRequest)(nil),       // 12: q15.exec.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),      // 13: q15.exec.v1.ListSessionsResponse
+	(*WatchSessionRequest)(nil),       // 14: q15.exec.v1.WatchSessionRequest
+	(*WatchSessionResponse)(nil),      // 15: q15.exec.v1.WatchSessionResponse
+	(*WriteSessionStdinRequest)(nil),  // 16: q15.exec.v1.WriteSessionStdinRequest
+	(*WriteSessionStdinResponse)(nil), // 17: q15.exec.v1.WriteSessionStdinResponse
+	(*TerminateSessionRequest)(nil),   // 18: q15.exec.v1.TerminateSessionRequest
+	(*TerminateSessionResponse)(nil),  // 19: q15.exec.v1.TerminateSessionResponse
+	(*SessionEvent)(nil),              // 20: q15.exec.v1.SessionEvent
+	(*SessionStarted)(nil),            // 21: q15.exec.v1.SessionStarted
+	(*SessionOutput)(nil),             // 22: q15.exec.v1.SessionOutput
+	(*SessionStdinClosed)(nil),        // 23: q15.exec.v1.SessionStdinClosed
+	(*SessionExited)(nil),             // 24: q15.exec.v1.SessionExited
+	(*SessionTerminated)(nil),         // 25: q15.exec.v1.SessionTerminated
+	(*timestamppb.Timestamp)(nil),     // 26: google.protobuf.Timestamp
 }
 var file_q15_exec_v1_execution_proto_depIdxs = []int32{
 	3,  // 0: q15.exec.v1.RuntimeResources.gpus:type_name -> q15.exec.v1.RuntimeGPU
 	2,  // 1: q15.exec.v1.GetRuntimeInfoResponse.capabilities:type_name -> q15.exec.v1.RuntimeCapability
 	4,  // 2: q15.exec.v1.GetRuntimeInfoResponse.resources:type_name -> q15.exec.v1.RuntimeResources
 	0,  // 3: q15.exec.v1.Session.state:type_name -> q15.exec.v1.SessionState
-	25, // 4: q15.exec.v1.Session.started_at:type_name -> google.protobuf.Timestamp
-	25, // 5: q15.exec.v1.Session.finished_at:type_name -> google.protobuf.Timestamp
-	6,  // 6: q15.exec.v1.StartSessionResponse.session:type_name -> q15.exec.v1.Session
-	6,  // 7: q15.exec.v1.GetSessionResponse.session:type_name -> q15.exec.v1.Session
-	6,  // 8: q15.exec.v1.ListSessionsResponse.sessions:type_name -> q15.exec.v1.Session
-	19, // 9: q15.exec.v1.WatchSessionResponse.event:type_name -> q15.exec.v1.SessionEvent
-	6,  // 10: q15.exec.v1.WriteSessionStdinResponse.session:type_name -> q15.exec.v1.Session
-	6,  // 11: q15.exec.v1.TerminateSessionResponse.session:type_name -> q15.exec.v1.Session
-	25, // 12: q15.exec.v1.SessionEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	20, // 13: q15.exec.v1.SessionEvent.started:type_name -> q15.exec.v1.SessionStarted
-	21, // 14: q15.exec.v1.SessionEvent.stdout:type_name -> q15.exec.v1.SessionOutput
-	21, // 15: q15.exec.v1.SessionEvent.stderr:type_name -> q15.exec.v1.SessionOutput
-	22, // 16: q15.exec.v1.SessionEvent.stdin_closed:type_name -> q15.exec.v1.SessionStdinClosed
-	23, // 17: q15.exec.v1.SessionEvent.exited:type_name -> q15.exec.v1.SessionExited
-	24, // 18: q15.exec.v1.SessionEvent.terminated:type_name -> q15.exec.v1.SessionTerminated
-	1,  // 19: q15.exec.v1.ExecutionService.GetRuntimeInfo:input_type -> q15.exec.v1.GetRuntimeInfoRequest
-	7,  // 20: q15.exec.v1.ExecutionService.StartSession:input_type -> q15.exec.v1.StartSessionRequest
-	9,  // 21: q15.exec.v1.ExecutionService.GetSession:input_type -> q15.exec.v1.GetSessionRequest
-	11, // 22: q15.exec.v1.ExecutionService.ListSessions:input_type -> q15.exec.v1.ListSessionsRequest
-	13, // 23: q15.exec.v1.ExecutionService.WatchSession:input_type -> q15.exec.v1.WatchSessionRequest
-	15, // 24: q15.exec.v1.ExecutionService.WriteSessionStdin:input_type -> q15.exec.v1.WriteSessionStdinRequest
-	17, // 25: q15.exec.v1.ExecutionService.TerminateSession:input_type -> q15.exec.v1.TerminateSessionRequest
-	5,  // 26: q15.exec.v1.ExecutionService.GetRuntimeInfo:output_type -> q15.exec.v1.GetRuntimeInfoResponse
-	8,  // 27: q15.exec.v1.ExecutionService.StartSession:output_type -> q15.exec.v1.StartSessionResponse
-	10, // 28: q15.exec.v1.ExecutionService.GetSession:output_type -> q15.exec.v1.GetSessionResponse
-	12, // 29: q15.exec.v1.ExecutionService.ListSessions:output_type -> q15.exec.v1.ListSessionsResponse
-	14, // 30: q15.exec.v1.ExecutionService.WatchSession:output_type -> q15.exec.v1.WatchSessionResponse
-	16, // 31: q15.exec.v1.ExecutionService.WriteSessionStdin:output_type -> q15.exec.v1.WriteSessionStdinResponse
-	18, // 32: q15.exec.v1.ExecutionService.TerminateSession:output_type -> q15.exec.v1.TerminateSessionResponse
-	26, // [26:33] is the sub-list for method output_type
-	19, // [19:26] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	26, // 4: q15.exec.v1.Session.started_at:type_name -> google.protobuf.Timestamp
+	26, // 5: q15.exec.v1.Session.finished_at:type_name -> google.protobuf.Timestamp
+	7,  // 6: q15.exec.v1.Session.proxy_refusals:type_name -> q15.exec.v1.ProxyRefusal
+	6,  // 7: q15.exec.v1.StartSessionResponse.session:type_name -> q15.exec.v1.Session
+	6,  // 8: q15.exec.v1.GetSessionResponse.session:type_name -> q15.exec.v1.Session
+	6,  // 9: q15.exec.v1.ListSessionsResponse.sessions:type_name -> q15.exec.v1.Session
+	20, // 10: q15.exec.v1.WatchSessionResponse.event:type_name -> q15.exec.v1.SessionEvent
+	6,  // 11: q15.exec.v1.WriteSessionStdinResponse.session:type_name -> q15.exec.v1.Session
+	6,  // 12: q15.exec.v1.TerminateSessionResponse.session:type_name -> q15.exec.v1.Session
+	26, // 13: q15.exec.v1.SessionEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	21, // 14: q15.exec.v1.SessionEvent.started:type_name -> q15.exec.v1.SessionStarted
+	22, // 15: q15.exec.v1.SessionEvent.stdout:type_name -> q15.exec.v1.SessionOutput
+	22, // 16: q15.exec.v1.SessionEvent.stderr:type_name -> q15.exec.v1.SessionOutput
+	23, // 17: q15.exec.v1.SessionEvent.stdin_closed:type_name -> q15.exec.v1.SessionStdinClosed
+	24, // 18: q15.exec.v1.SessionEvent.exited:type_name -> q15.exec.v1.SessionExited
+	25, // 19: q15.exec.v1.SessionEvent.terminated:type_name -> q15.exec.v1.SessionTerminated
+	1,  // 20: q15.exec.v1.ExecutionService.GetRuntimeInfo:input_type -> q15.exec.v1.GetRuntimeInfoRequest
+	8,  // 21: q15.exec.v1.ExecutionService.StartSession:input_type -> q15.exec.v1.StartSessionRequest
+	10, // 22: q15.exec.v1.ExecutionService.GetSession:input_type -> q15.exec.v1.GetSessionRequest
+	12, // 23: q15.exec.v1.ExecutionService.ListSessions:input_type -> q15.exec.v1.ListSessionsRequest
+	14, // 24: q15.exec.v1.ExecutionService.WatchSession:input_type -> q15.exec.v1.WatchSessionRequest
+	16, // 25: q15.exec.v1.ExecutionService.WriteSessionStdin:input_type -> q15.exec.v1.WriteSessionStdinRequest
+	18, // 26: q15.exec.v1.ExecutionService.TerminateSession:input_type -> q15.exec.v1.TerminateSessionRequest
+	5,  // 27: q15.exec.v1.ExecutionService.GetRuntimeInfo:output_type -> q15.exec.v1.GetRuntimeInfoResponse
+	9,  // 28: q15.exec.v1.ExecutionService.StartSession:output_type -> q15.exec.v1.StartSessionResponse
+	11, // 29: q15.exec.v1.ExecutionService.GetSession:output_type -> q15.exec.v1.GetSessionResponse
+	13, // 30: q15.exec.v1.ExecutionService.ListSessions:output_type -> q15.exec.v1.ListSessionsResponse
+	15, // 31: q15.exec.v1.ExecutionService.WatchSession:output_type -> q15.exec.v1.WatchSessionResponse
+	17, // 32: q15.exec.v1.ExecutionService.WriteSessionStdin:output_type -> q15.exec.v1.WriteSessionStdinResponse
+	19, // 33: q15.exec.v1.ExecutionService.TerminateSession:output_type -> q15.exec.v1.TerminateSessionResponse
+	27, // [27:34] is the sub-list for method output_type
+	20, // [20:27] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_q15_exec_v1_execution_proto_init() }
@@ -1762,7 +1837,7 @@ func file_q15_exec_v1_execution_proto_init() {
 	if File_q15_exec_v1_execution_proto != nil {
 		return
 	}
-	file_q15_exec_v1_execution_proto_msgTypes[18].OneofWrappers = []any{
+	file_q15_exec_v1_execution_proto_msgTypes[19].OneofWrappers = []any{
 		(*SessionEvent_Started)(nil),
 		(*SessionEvent_Stdout)(nil),
 		(*SessionEvent_Stderr)(nil),
@@ -1776,7 +1851,7 @@ func file_q15_exec_v1_execution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_q15_exec_v1_execution_proto_rawDesc), len(file_q15_exec_v1_execution_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   24,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
