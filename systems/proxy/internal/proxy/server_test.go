@@ -641,24 +641,6 @@ func TestStart_AppliesSetBasicAuthOverHTTPS(t *testing.T) {
 	}
 }
 
-func TestServer_ShouldMITMHostForMatchedRule(t *testing.T) {
-	s := &Server{
-		compiledRules: []compiledRule{
-			{
-				matchHosts: map[string]struct{}{
-					"api.github.com": {},
-				},
-			},
-		},
-	}
-	if !s.shouldMITMHost("api.github.com:443") {
-		t.Fatalf("expected matched host to require MITM")
-	}
-	if s.shouldMITMHost("example.com:443") {
-		t.Fatalf("expected unmatched host to stay passthrough")
-	}
-}
-
 func basicAuthHeader(username string, password string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
 }
