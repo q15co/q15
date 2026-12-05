@@ -12,6 +12,7 @@ func TestLoadRuntimeResolvesProxyEnvAndPolicyRevision(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "proxy.yaml")
 	if err := os.WriteFile(path, []byte(`
+egress: {}
 proxy:
   no_proxy:
     - localhost
@@ -81,6 +82,7 @@ func TestLoadRuntimeRequiresSecretEnv(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "proxy.yaml")
 	if err := os.WriteFile(path, []byte(`
+egress: {}
 proxy:
   secrets:
     - gh_token
@@ -107,6 +109,7 @@ func TestLoadRuntimeReadsSecretFromFileEnv(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "proxy.yaml")
 	if err := os.WriteFile(path, []byte(`
+egress: {}
 proxy:
   secrets:
     - github_token

@@ -448,18 +448,8 @@ func (p Profile) AgentConfigYAML() ([]byte, error) {
 // site, and rendering it would write units that run the wrong image or bind the
 // wrong port.
 func (p Profile) Validate() error {
-	name := p.ResourceName()
-	switch {
-	case name == "":
-		return errors.New("stack: the agent name yields an empty resource name")
-	case len(name) > maxResourceName:
-		return fmt.Errorf(
-			"stack: resource name %q is longer than %d characters",
-			name,
-			maxResourceName,
-		)
-	case !isAlphaNumeric(name[0]):
-		return fmt.Errorf("stack: resource name %q must start with a letter or a digit", name)
+	if err := validateResourceName(p.ResourceName()); err != nil {
+		return err
 	}
 
 	if err := validateTag("the release", p.Release); err != nil {
@@ -541,6 +531,23 @@ func (p Profile) Validate() error {
 		}
 	}
 	return nil
+}
+
+func validateResourceName(name string) error {
+	switch {
+	case name == "":
+		return errors.New("stack: the agent name yields an empty resource name")
+	case len(name) > maxResourceName:
+		return fmt.Errorf(
+			"stack: resource name %q is longer than %d characters",
+			name,
+			maxResourceName,
+		)
+	case !isAlphaNumeric(name[0]):
+		return fmt.Errorf("stack: resource name %q must start with a letter or a digit", name)
+	default:
+		return nil
+	}
 }
 
 // validateSource checks one model source: a kind a renderer understands, an

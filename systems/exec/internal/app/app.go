@@ -100,6 +100,7 @@ func Serve(ctx context.Context, cfg Settings) error {
 		DefaultWorkingDir: runtimeWorkspaceDir,
 		DefaultEnv:        proxyProfile.Env,
 		Executor:          cfg.Executor,
+		TakeProxyRefusals: proxyProfile.TakeRefusals,
 	})
 	if err != nil {
 		return err

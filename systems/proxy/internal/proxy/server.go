@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"log/slog"
 	"maps"
 	"net"
 	"net/http"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/elazarl/goproxy"
+	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
 const defaultListenAddr = "0.0.0.0:0"
@@ -22,6 +26,7 @@ type Config struct {
 	StateDir     string
 	SecretValues map[string]string
 	Rules        []Rule
+	Egress       policy.Egress
 }
 
 // Server owns the running MITM proxy and its persisted CA bundle.
@@ -37,6 +42,8 @@ type Server struct {
 	compiledRules []compiledRule
 	secretValues  map[string]string
 	mitmAction    *goproxy.ConnectAction
+	egress        policy.Egress
+	refusals      refusalHistory
 }
 
 // Start launches the proxy and shuts it down when ctx is canceled.
@@ -46,6 +53,10 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		listenAddr = defaultListenAddr
 	}
 
+	egress, err := cfg.Egress.Normalize()
+	if err != nil {
+		return nil, fmt.Errorf("compile egress rules: %w", err)
+	}
 	ca, err := loadOrCreateCA(cfg.StateDir)
 	if err != nil {
 		return nil, fmt.Errorf("load proxy CA: %w", err)
@@ -61,7 +72,17 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	}
 
 	proxy := goproxy.NewProxyHttpServer()
-	proxy.Verbose = false
+	proxy.Logger = log.New(io.Discard, "", 0)
+	proxy.Tr.Proxy = nil
+	proxy.Tr.DialContext = dialUpstream
+	proxy.ConnectDial = nil
+	proxy.ConnectionErrHandler = func(w io.Writer, ctx *goproxy.ProxyCtx, _ error) {
+		_ = proxyResponse(
+			ctx.Req,
+			http.StatusBadGateway,
+			"q15-proxy could not connect to the upstream destination\n",
+		).Write(w)
+	}
 
 	httpServer := &http.Server{
 		Handler:      proxy,
@@ -77,6 +98,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		ca:            ca,
 		compiledRules: compiledRules,
 		secretValues:  maps.Clone(cfg.SecretValues),
+		egress:        egress,
 		mitmAction: &goproxy.ConnectAction{
 			Action:    goproxy.ConnectMitm,
 			TLSConfig: goproxy.TLSConfigFromCA(&ca.TLSCert),
@@ -195,13 +217,6 @@ func (s *Server) ProxyURLForContainerHost(containerHost string) (string, error) 
 	return "http://" + net.JoinHostPort(containerHost, port), nil
 }
 
-func (s *Server) handleConnect(host string, _ *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
-	if s.shouldMITMHost(host) {
-		return s.mitmAction, host
-	}
-	return goproxy.OkConnect, host
-}
-
 func (s *Server) shouldMITMHost(host string) bool {
 	for _, rule := range s.compiledRules {
 		if rule.matchesConnectHost(host) {
@@ -213,37 +228,57 @@ func (s *Server) shouldMITMHost(host string) bool {
 
 func (s *Server) handleRequest(
 	req *http.Request,
-	_ *goproxy.ProxyCtx,
+	ctx *goproxy.ProxyCtx,
 ) (*http.Request, *http.Response) {
 	if req == nil {
 		return nil, nil
 	}
 	if req.Method == http.MethodConnect {
-		return req, nil
+		return req, proxyResponse(req, http.StatusBadRequest, "invalid proxy request method\n")
 	}
+	state := requestEgressState(ctx, req)
+	if req.URL == nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+		return req, invalidDestination(req)
+	}
+	defaultPort := uint16(80)
+	if req.URL.Scheme == "https" {
+		defaultPort = 443
+	}
+	target, err := parseDestination(req.URL.Host, defaultPort)
+	if err != nil {
+		return req, invalidDestination(req)
+	}
+	if rule := s.denyRule(target); rule != "" {
+		return req, s.refuse(req, state, target, rule)
+	}
+	logAccess(req.Method, target, "allow", "")
+	ctx.RoundTripper = goproxy.RoundTripperFunc(roundTripUpstream)
 
 	for _, rule := range s.compiledRules {
 		if !rule.matchesRequest(req) {
 			continue
 		}
 		if err := rule.apply(req, s.secretValues); err != nil {
-			return req, goproxy.NewResponse(
+			slog.Warn("proxy mutation failed", "rule", displayRuleName(rule))
+			return req, proxyResponse(
 				req,
-				goproxy.ContentTypeText,
 				http.StatusBadGateway,
-				fmt.Sprintf("proxy rule %q header render failed", displayRuleName(rule)),
+				"q15-proxy could not render a request rule\n",
 			)
 		}
 	}
 	return req, nil
 }
 
-func (s *Server) handleResponse(resp *http.Response, _ *goproxy.ProxyCtx) *http.Response {
+func (s *Server) handleResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Response {
 	if resp == nil {
 		return nil
 	}
 	for _, key := range []string{"Authorization", "Proxy-Authorization", "X-Api-Key"} {
 		resp.Header.Del(key)
+	}
+	if state, _ := ctx.UserData.(*egressRequest); state == nil || !state.refused {
+		resp.Header.Del(refusalHeader)
 	}
 	return resp
 }

@@ -6,9 +6,24 @@ option go_package = "github.com/q15co/q15/libs/proxy-contract/proxypb;proxypb";
 
 service ProxyService {
   rpc GetRuntimeInfo(GetRuntimeInfoRequest) returns (GetRuntimeInfoResponse);
+  rpc TakeRefusals(TakeRefusalsRequest) returns (TakeRefusalsResponse);
 }
 
 message GetRuntimeInfoRequest {}
+
+message TakeRefusalsRequest {
+  string trace_token = 1;
+}
+
+message TakeRefusalsResponse {
+  repeated Refusal refusals = 1;
+}
+
+message Refusal {
+  string destination = 1;
+  string code = 2;
+  string rule = 3;
+}
 
 message RuntimeCapability {
   string name = 1;

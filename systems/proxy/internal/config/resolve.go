@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
 // ResolveRuntime resolves a policy into runtime state and secret values.
@@ -17,6 +19,10 @@ import (
 // file.
 func ResolveRuntime(cfg Config) (Runtime, error) {
 	if err := cfg.Validate(); err != nil {
+		return Runtime{}, err
+	}
+	egress, err := cfg.Egress.Normalize()
+	if err != nil {
 		return Runtime{}, err
 	}
 
@@ -47,6 +53,7 @@ func ResolveRuntime(cfg Config) (Runtime, error) {
 		Secrets:              secretAliases,
 		Env:                  normalizedEnv,
 		Rules:                rules,
+		Egress:               egress,
 		EnvValues:            envValues,
 	})
 	if err != nil {
@@ -64,6 +71,7 @@ func ResolveRuntime(cfg Config) (Runtime, error) {
 		SecretValues:         secretValues,
 		EnvValues:            envValues,
 		Rules:                rules,
+		Egress:               egress,
 		PolicyRevision:       revision,
 	}, nil
 }
@@ -165,6 +173,7 @@ type policyRevisionInput struct {
 	Secrets              []string          `json:"secrets"`
 	Env                  []ProxyEnv        `json:"env"`
 	Rules                []ProxyRule       `json:"rules"`
+	Egress               policy.Egress     `json:"egress"`
 	EnvValues            map[string]string `json:"env_values"`
 }
 

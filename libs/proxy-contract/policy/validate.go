@@ -23,6 +23,12 @@ func (c Config) Validate() error {
 	if err := checkSchemaVersion(c.SchemaVersion, SchemaVersion); err != nil {
 		return err
 	}
+	if c.Egress == nil {
+		return errors.New("egress is required")
+	}
+	if _, err := c.Egress.Normalize(); err != nil {
+		return err
+	}
 	return validateProxy(c.Proxy)
 }
 

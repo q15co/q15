@@ -916,6 +916,15 @@ func formatSessionToolResult(result sessionToolResult) string {
 		if reason := strings.TrimSpace(session.GetTerminationReason()); reason != "" {
 			lines = append(lines, "Termination-Reason: "+reason)
 		}
+		for _, refusal := range session.GetProxyRefusals() {
+			lines = append(lines, fmt.Sprintf(
+				"Proxy refusal (%s): q15-proxy blocked %s because it matched egress deny rule %q. "+
+					"The policy permits unmatched destinations. To permit this destination, narrow or remove the matching deny rule.",
+				singleLine(refusal.GetCode()),
+				singleLine(refusal.GetDestination()),
+				singleLine(refusal.GetRule()),
+			))
+		}
 	}
 	if result.IncludeEventCursor {
 		lines = append(lines, fmt.Sprintf("Next-Event-Index: %d", result.NextEventIndex))
