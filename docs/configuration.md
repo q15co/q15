@@ -368,23 +368,41 @@ completed batches and the next `embed_sync` re-embeds only the remainder.
 
 ## Proxy Policy
 
-Proxy policy controls destination rules and secret-backed request mutations. Use `q15 proxy-policy`
-to print a starter policy and `q15 proxy-policy --check PATH` to validate edits. Restart `q15-proxy`
-to load the updated file, then restart `q15-exec` to refresh its proxy profile.
+Proxy policy controls destination rules, outbound request scanning, and secret-backed request
+mutations. Use `q15 proxy-policy` to print a starter policy and `q15 proxy-policy --check PATH` to
+validate edits. Restart `q15-proxy` to load the updated file, then restart `q15-exec` to refresh its
+proxy profile.
 
-Schema version 2 requires `egress`. Set `egress: {}` to allow all destinations. Add rules under
+Schema version 3 requires `egress`. Set `egress: {}` to allow all destinations. Add rules under
 `egress.deny` with a name, `match_hosts`, and optional `ports`. Rules apply to HTTP and CONNECT.
 Ports default to 80 and 443. A host such as `*.example.com` matches one subdomain label.
 
 Each `egress.tunnel` entry names one exact `host`, one `port`, and a `reason`. A matching CONNECT
 opens a raw TCP tunnel and logs its duration and byte counts. A matching deny rule takes precedence.
-Policy refusals return `403` with `X-Q15-Proxy-Error: destination_denied` and identify the matching
-rule.
+The proxy inspects other CONNECT traffic as HTTP over TLS. Policy refusals return `403` with
+`X-Q15-Proxy-Error: destination_denied` and identify the matching rule.
+
+Set `egress.markers_file` to a file readable by `q15-proxy` at startup. Put one marker per line.
+Blank lines and lines whose first non-whitespace character is `#` are ignored. Matching is exact and
+case-sensitive, including any leading or trailing spaces on marker lines. The file is optional. If
+the path is set and the file cannot be read, the proxy fails to start.
+
+After applying request rules, the proxy scans inspectable request bodies, query strings, and header
+values for markers. It checks up to three decoding layers, including gzip, deflate, Brotli, URL
+encoding, base64, hex, and multipart headers and payloads. Response bodies stream through the proxy.
+`egress.max_body_bytes` defaults to 32 MiB (33,554,432 bytes) and also bounds decoded output. An
+upload larger than the cap fails, and the operator can raise the cap if a workflow needs it.
+
+Scan refusals return `403` with the same class in the response body and `X-Q15-Egress-Block`.
+`marker` means the request matched a configured marker, `oversize` means the request or decoded body
+exceeded the cap, and `unreadable` means the proxy could not read the incoming body. The egress
+decision log includes the matched marker or structural anomalies. Invalid UTF-8, decode failures
+within the cap, and inconsistent multipart content types are recorded as anomalies.
 
 Example:
 
 ```yaml
-schema_version: 2
+schema_version: 3
 
 egress: {}
 

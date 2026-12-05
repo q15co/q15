@@ -21,7 +21,7 @@ import (
 )
 
 // SchemaVersion is the policy schema version this package reads and writes.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // Config is the top-level structure loaded from the proxy policy file.
 type Config struct {
