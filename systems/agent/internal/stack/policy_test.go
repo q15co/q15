@@ -75,7 +75,8 @@ func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
 		t.Fatalf("ProxyPolicy() error = %v", err)
 	}
 	if got.SchemaVersion != want.SchemaVersion || len(got.Egress.Deny) != len(want.Egress.Deny) ||
-		len(got.Egress.Tunnel) != len(want.Egress.Tunnel) {
+		len(got.Egress.Tunnel) != len(want.Egress.Tunnel) ||
+		got.Egress.MarkersFile != want.Egress.MarkersFile {
 		t.Fatalf("rendered egress = %#v, shipped egress = %#v", got.Egress, want.Egress)
 	}
 

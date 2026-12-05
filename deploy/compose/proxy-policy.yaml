@@ -1,6 +1,7 @@
 schema_version: 3
 
-egress: {}
+egress:
+  markers_file: /etc/q15/proxy/markers.txt
 
 proxy:
   no_proxy:

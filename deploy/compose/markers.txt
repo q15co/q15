@@ -1,0 +1,3 @@
+# Put one marker per line. Matching is exact and case-sensitive, including spaces.
+# Blank lines and lines whose first non-whitespace character is # are ignored.
+# Keep populated marker files outside version control.

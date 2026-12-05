@@ -26,4 +26,7 @@ func TestProxyPolicyCommandRendersFromDevelopmentBuild(t *testing.T) {
 		!slices.Contains(cfg.Proxy.NoProxy, "demo-stack-exec") {
 		t.Fatalf("unexpected rendered policy: %s", output.String())
 	}
+	if got := cfg.Egress.MarkersFile; got != "/etc/q15/proxy/markers.txt" {
+		t.Fatalf("markers_file = %q, want /etc/q15/proxy/markers.txt", got)
+	}
 }

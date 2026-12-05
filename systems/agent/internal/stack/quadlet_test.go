@@ -166,6 +166,27 @@ func TestBindMountsAreReadOnlyAtConfiguredPaths(t *testing.T) {
 	}
 }
 
+func TestQuadletMountsMarkersReadOnlyInProxy(t *testing.T) {
+	profile := testProfile()
+	units := rendered(t, profile)
+	proxy := profile.unitName("proxy")
+	source := profile.StateDir + "/markers.txt"
+	want := "type=bind,source=" + source + ",destination=" + proxyMarkersTarget + ",ro"
+	if got := units[proxy]["Mount"]; !slices.Contains(got, want) {
+		t.Errorf("%s mounts = %v, want %s", proxy, got, want)
+	}
+	for name, unit := range units {
+		if name == proxy {
+			continue
+		}
+		for _, mount := range slices.Concat(unit["Mount"], unit["Volume"]) {
+			if strings.Contains(mount, source) || strings.Contains(mount, proxyMarkersTarget) {
+				t.Errorf("%s mounts the proxy marker file: %s", name, mount)
+			}
+		}
+	}
+}
+
 func TestUnitsMountSecretsThroughPodman(t *testing.T) {
 	units := rendered(t, testProfile())
 	proxy := units["q15-proxy.container"]

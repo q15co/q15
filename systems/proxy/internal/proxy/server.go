@@ -117,6 +117,14 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	proxy.OnRequest().DoFunc(s.handleRequest)
 	proxy.OnResponse().DoFunc(s.handleResponse)
 
+	slog.Info(
+		"proxy egress markers loaded",
+		"markers_file",
+		egress.MarkersFile,
+		"marker_count",
+		len(bodyScanner.markers),
+	)
+
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
