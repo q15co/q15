@@ -7,21 +7,35 @@ ensure_repo_root
 use_repo_tools
 yq -o=json '.' compose.yaml | jq -e '
 	def strict_bridge: {driver: "bridge", driver_opts: {isolate: "strict"}};
+	def internal_bridge: (strict_bridge | .internal = true);
 	.["x-podman"].in_pod == false and
 	.networks == {
 		backend: strict_bridge,
-		execution: strict_bridge,
-		control: (strict_bridge | .driver_opts.no_default_route = "true")
+		egress: strict_bridge,
+		execution: internal_bridge,
+		control: internal_bridge
 	} and
 	(.services | map_values(.networks // [])) == {
 		"q15-agent": ["backend", "control"],
 		"q15-exec": ["execution", "control"],
-		"q15-proxy": ["execution"],
+		"q15-proxy": ["execution", "egress"],
 		"q15-postgres": ["backend"],
 		"q15-qdrant": ["backend"],
 		"q15-ollama": ["backend"],
 		"q15-tei": ["backend"],
 		"q15-web": []
+	} and
+	.services["q15-proxy"].sysctls == {
+		"net.ipv4.ip_forward": "0",
+		"net.ipv6.conf.all.forwarding": "0"
+	} and
+	.services["q15-exec"].sysctls == {
+		"net.ipv4.ip_forward": "0",
+		"net.ipv6.conf.all.disable_ipv6": "1"
+	} and
+	.services["q15-agent"].sysctls == {
+		"net.ipv4.ip_forward": "0",
+		"net.ipv6.conf.all.forwarding": "0"
 	} and
 	.services["q15-web"].network_mode == "pasta:--splice-only" and
 	(.services | del(.["q15-web"]) | all(.[]; has("network_mode") | not)) and

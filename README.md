@@ -26,8 +26,8 @@ what it is not, and what it does not claim to be.
   memory.
 - **Command credentials live in the proxy.** The proxy applies your policy and attaches credentials
   to matching requests made through it.
-- **Containerized execution.** Commands run in `q15-exec` with its own Nix store. They can reach the
-  Internet directly and use the proxy for requests that need injected credentials.
+- **Containerized execution.** Commands run in `q15-exec` with its own Nix store on internal
+  networks and route outbound traffic through `q15-proxy`.
 - **A workspace that is not scratch space.** `/workspace` is a project tree that survives restarts,
   updates and redeployments. A new stack may start with it empty, and it is expected to stay
   attached.

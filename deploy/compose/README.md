@@ -19,15 +19,16 @@ the agent.
 | Network           | Services                             |
 | ----------------- | ------------------------------------ |
 | `backend`         | Agent, Postgres, Qdrant, Ollama, TEI |
-| `execution`       | Exec and proxy                       |
-| `control`         | Agent and exec                       |
+| `egress`          | Proxy                                |
+| `execution`       | Exec and proxy (internal)            |
+| `control`         | Agent and exec (internal)            |
 | pasta splice-only | Web                                  |
 
-Compose creates the three bridges under the project name and sets strict isolation on each. The
-control bridge supplies no default route. Agent and exec get their default routes from backend and
-execution, respectively. Exec can reach the Internet directly or through the credential-injecting
-proxy. Web publishes `127.0.0.1:8080` and reaches the agent over the Unix socket. Splice-only pasta
-gives web a loopback interface and no outbound IP route.
+Compose creates the four bridges under the project name and sets strict isolation on each. The
+`execution` and `control` bridges are internal (`internal: true`), so `q15-exec` has no default
+route and routes outbound traffic through `q15-proxy`, which exits via `egress`. `q15-agent` gets
+its default route from `backend`. Web publishes `127.0.0.1:8080` and reaches the agent over the Unix
+socket. Splice-only pasta gives web a loopback interface and no outbound IP route.
 
 The stack reuses its named volumes across rebuilds. Keep `/workspace`, `/memory`, and
 `/var/lib/q15/agent` for project files, authored memory, and scheduled jobs. Postgres stores

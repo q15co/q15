@@ -39,6 +39,7 @@ type container struct {
 	image        string
 	networks     []serviceNetwork
 	networkAlias string
+	sysctls      [][2]string
 	// user is the container user, when the image does not pick one itself.
 	user string
 	// groupAdd are the supplementary groups the container's process gets.
@@ -71,12 +72,18 @@ type serviceNetwork string
 
 const (
 	backendNetwork   serviceNetwork = "backend"
+	egressNetwork    serviceNetwork = "egress"
 	executionNetwork serviceNetwork = "execution"
 	controlNetwork   serviceNetwork = "control"
 	webNetwork       serviceNetwork = "pasta:--splice-only"
 )
 
-var bridgeNetworks = [...]serviceNetwork{backendNetwork, executionNetwork, controlNetwork}
+var bridgeNetworks = [...]serviceNetwork{
+	backendNetwork,
+	egressNetwork,
+	executionNetwork,
+	controlNetwork,
+}
 
 // Units renders the profile's container and network units, sorted by name.
 func (p Profile) Units() ([]Unit, error) {
@@ -183,8 +190,12 @@ func (p Profile) containers() []container {
 			service:      "proxy",
 			description:  "q15 egress proxy",
 			image:        p.image("proxy"),
-			networks:     []serviceNetwork{executionNetwork},
+			networks:     []serviceNetwork{executionNetwork, egressNetwork},
 			networkAlias: "q15-proxy",
+			sysctls: [][2]string{
+				{"net.ipv4.ip_forward", "0"},
+				{"net.ipv6.conf.all.forwarding", "0"},
+			},
 			health: healthcheck{
 				command:  "bash -ec ': >/dev/tcp/127.0.0.1/50052; : >/dev/tcp/127.0.0.1/18080'",
 				interval: "10s", retries: 5, startPeriod: "10s",
@@ -206,6 +217,10 @@ func (p Profile) containers() []container {
 			image:        p.image("exec"),
 			networks:     []serviceNetwork{executionNetwork, controlNetwork},
 			networkAlias: "q15-exec",
+			sysctls: [][2]string{
+				{"net.ipv4.ip_forward", "0"},
+				{"net.ipv6.conf.all.disable_ipv6", "1"},
+			},
 			health: healthcheck{
 				command:  "bash -ec ': >/dev/tcp/127.0.0.1/50051'",
 				interval: "10s", retries: 5, startPeriod: "60s",
@@ -266,6 +281,10 @@ func (p Profile) containers() []container {
 		description: "q15 agent",
 		image:       p.image("agent"),
 		networks:    []serviceNetwork{backendNetwork, controlNetwork},
+		sysctls: [][2]string{
+			{"net.ipv4.ip_forward", "0"},
+			{"net.ipv6.conf.all.forwarding", "0"},
+		},
 		health: healthcheck{
 			command:  "test -s /tmp/q15-agent-ready && kill -0 1",
 			interval: "10s", retries: 5, startPeriod: "60s",
@@ -380,6 +399,9 @@ func (p Profile) renderContainer(c container) []byte {
 	if c.networkAlias != "" && c.networkAlias != p.resource(c.service) {
 		fmt.Fprintf(&b, "NetworkAlias=%s\n", c.networkAlias)
 	}
+	for _, sysctl := range c.sysctls {
+		fmt.Fprintf(&b, "Sysctl=%s=%s\n", sysctl[0], sysctl[1])
+	}
 	if c.health.command != "" {
 		fmt.Fprintf(&b, "HealthCmd=%s\n", c.health.command)
 		fmt.Fprintf(
@@ -453,24 +475,25 @@ func (p Profile) unitHeaderSuffix() string {
 func (p Profile) renderNetwork(network serviceNetwork) []byte {
 	var b strings.Builder
 	name := p.resource(string(network))
-	noDefaultRoute := network == controlNetwork
+	internal := network == executionNetwork || network == controlNetwork
 	b.WriteString(p.unitHeader())
 	b.WriteString("[Unit]\n")
 	fmt.Fprintf(&b, "Description=q15 %s network (%s)\n", network, p.ResourceName())
 	b.WriteString("\n[Network]\n")
-	fmt.Fprintf(&b, "NetworkName=%s\nDriver=bridge\nOptions=isolate=strict\n", name)
-	if noDefaultRoute {
-		b.WriteString("Options=no_default_route=true\n")
+	fmt.Fprintf(&b, "NetworkName=%s\nDriver=bridge\n", name)
+	if internal {
+		b.WriteString("Internal=true\n")
 	}
+	b.WriteString("Options=isolate=strict\n")
 
 	// Quadlet uses network create --ignore, so a pre-existing network can
 	// satisfy creation with different settings. Fail before starting peers.
 	b.WriteString("\n[Service]\n")
 	fmt.Fprintf(
 		&b,
-		`ExecStartPost=:/bin/sh -ec 'actual=$(podman network inspect --format "$1" "$0"); if [ "$actual" != "$2" ]; then echo "q15: network $0 has incompatible settings ($actual, expected $2). Inspect and reconcile the network before starting the stack." >&2; exit 1; fi' %s '{{.Driver}}/{{.DNSEnabled}}/{{.Internal}}/{{index .Options "isolate"}}/{{eq (index .Options "no_default_route") "true"}}' bridge/true/false/strict/%t`+"\n",
+		`ExecStartPost=:/bin/sh -ec 'actual=$(podman network inspect --format "$1" "$0"); if [ "$actual" != "$2" ]; then echo "q15: network $0 has incompatible settings ($actual, expected $2). Inspect and reconcile the network before starting the stack." >&2; exit 1; fi' %s '{{.Driver}}/{{.DNSEnabled}}/{{.Internal}}/{{index .Options "isolate"}}/{{eq (index .Options "no_default_route") "true"}}' bridge/true/%t/strict/false`+"\n",
 		name,
-		noDefaultRoute,
+		internal,
 	)
 	return []byte(b.String())
 }
