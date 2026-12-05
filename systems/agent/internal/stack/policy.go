@@ -7,9 +7,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// githubAPIRule is the one request the stock policy mutates: the agent's
-// sandbox reaches GitHub's API with the token the stack already manages, and it
-// reaches nothing else through the proxy because nothing else declares a rule.
 const githubAPIRule = "github-api"
 
 // ProxyPolicy renders the profile as the proxy's policy.
@@ -19,12 +16,13 @@ const githubAPIRule = "github-api"
 // directly. Rendering it from the same profile as the units is what keeps the
 // two in step so bypass entries use the stack's container names.
 func (p Profile) ProxyPolicy() (policy.Config, error) {
-	if err := p.Validate(); err != nil {
+	if err := validateResourceName(p.ResourceName()); err != nil {
 		return policy.Config{}, err
 	}
 
 	cfg := policy.Config{
 		SchemaVersion: policy.SchemaVersion,
+		Egress:        &policy.Egress{},
 		Proxy: policy.Proxy{
 			NoProxy: []string{
 				"localhost",

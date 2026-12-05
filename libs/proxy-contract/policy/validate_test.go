@@ -8,6 +8,7 @@ import (
 func validPolicy() Config {
 	return Config{
 		SchemaVersion: SchemaVersion,
+		Egress:        &Egress{},
 		Proxy: Proxy{
 			NoProxy:              []string{"localhost"},
 			SetLowercaseProxyEnv: true,
@@ -243,7 +244,7 @@ func TestDecodeReadsAnEmptyDocumentAsAnEmptyPolicy(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an empty policy to fail validation")
 	}
-	if !strings.Contains(err.Error(), "secrets must contain at least one alias") {
+	if !strings.Contains(err.Error(), "egress is required") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

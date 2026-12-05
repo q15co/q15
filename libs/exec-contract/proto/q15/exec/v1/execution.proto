@@ -77,6 +77,13 @@ message Session {
   int32 exit_code = 10;
   bool has_exit_code = 11;
   string termination_reason = 12;
+  repeated ProxyRefusal proxy_refusals = 13;
+}
+
+message ProxyRefusal {
+  string destination = 1;
+  string code = 2;
+  string rule = 3;
 }
 
 message StartSessionRequest {

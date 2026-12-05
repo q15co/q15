@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/q15co/q15/libs/proxy-contract/proxypb"
+	"github.com/q15co/q15/libs/proxy-contract/proxytrace"
 	"github.com/q15co/q15/systems/exec/internal/proxyclient"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -38,6 +39,7 @@ type proxySessionProfile struct {
 	Enabled        bool
 	PolicyRevision string
 	Env            []string
+	TakeRefusals   func(context.Context, string) ([]*proxypb.Refusal, error)
 }
 
 func bootstrapProxyRuntime(
@@ -56,26 +58,38 @@ func bootstrapProxyRuntime(
 	if err != nil {
 		return proxySessionProfile{}, func() {}, err
 	}
-	defer client.Close()
-
 	info, err := waitForProxyRuntime(connectCtx, client.GetRuntimeInfo)
 	if err != nil {
+		_ = client.Close()
 		return proxySessionProfile{}, func() {}, fmt.Errorf("get proxy runtime info: %w", err)
 	}
 	if strings.TrimSpace(info.GetAdvertiseProxyUrl()) == "" {
+		_ = client.Close()
 		return proxySessionProfile{}, func() {}, fmt.Errorf("proxy advertise URL is required")
 	}
 
 	caPath, cleanup, err := writeProxyCABundle(info.GetCaCertPem())
 	if err != nil {
+		_ = client.Close()
 		return proxySessionProfile{}, func() {}, err
 	}
 
-	return proxySessionProfile{
+	profile := proxySessionProfile{
 		Enabled:        true,
 		PolicyRevision: strings.TrimSpace(info.GetPolicyRevision()),
 		Env:            buildProxyEnv(info, caPath),
-	}, cleanup, nil
+	}
+	for _, capability := range info.GetCapabilities() {
+		if capability.GetName() == proxytrace.Capability && capability.GetEnabled() {
+			profile.TakeRefusals = client.TakeRefusals
+			return profile, func() {
+				_ = client.Close()
+				cleanup()
+			}, nil
+		}
+	}
+	_ = client.Close()
+	return profile, cleanup, nil
 }
 
 func waitForProxyRuntime(

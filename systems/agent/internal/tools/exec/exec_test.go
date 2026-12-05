@@ -476,6 +476,28 @@ func TestFormatExecSessionResultIncludesTerminationReason(t *testing.T) {
 	}
 }
 
+func TestFormatSessionToolResultExplainsProxyDenial(t *testing.T) {
+	t.Parallel()
+
+	got := formatSessionToolResult(sessionToolResult{
+		SessionID: "sess-1",
+		Session: &execpb.Session{ProxyRefusals: []*execpb.ProxyRefusal{{
+			Destination: "example.com:443",
+			Code:        "destination_denied",
+			Rule:        "block-example",
+		}}},
+	})
+	for _, want := range []string{
+		`q15-proxy blocked example.com:443 because it matched egress deny rule "block-example"`,
+		"The policy permits unmatched destinations.",
+		"To permit this destination, narrow or remove the matching deny rule.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("formatSessionToolResult() missing %q in %q", want, got)
+		}
+	}
+}
+
 func TestExecRunCancellationUsesBackgroundTerminate(t *testing.T) {
 	t.Parallel()
 

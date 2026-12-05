@@ -52,3 +52,9 @@ func (c *Client) Close() error {
 func (c *Client) GetRuntimeInfo(ctx context.Context) (*proxypb.GetRuntimeInfoResponse, error) {
 	return c.client.GetRuntimeInfo(ctx, &proxypb.GetRuntimeInfoRequest{})
 }
+
+// TakeRefusals retrieves the diagnostics the proxy recorded for one command.
+func (c *Client) TakeRefusals(ctx context.Context, trace string) ([]*proxypb.Refusal, error) {
+	response, err := c.client.TakeRefusals(ctx, &proxypb.TakeRefusalsRequest{TraceToken: trace})
+	return response.GetRefusals(), err
+}

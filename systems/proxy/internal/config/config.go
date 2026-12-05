@@ -49,6 +49,7 @@ type Runtime struct {
 	SecretValues         map[string]string
 	EnvValues            map[string]string
 	Rules                []ProxyRule
+	Egress               policy.Egress
 	PolicyRevision       string
 }
 

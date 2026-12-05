@@ -68,6 +68,11 @@ var verbs = []verb{
 		run:     runLogs,
 	},
 	{
+		name:    "proxy-policy",
+		summary: "print a starter proxy policy or validate an edited one",
+		run:     runProxyPolicy,
+	},
+	{
 		name:    "secret",
 		summary: "add a stack secret, list what podman knows, or re-provision a store",
 		run:     runSecret,

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 	"github.com/q15co/q15/systems/proxy/internal/config"
 	"github.com/q15co/q15/systems/proxy/internal/proxy"
 	"github.com/q15co/q15/systems/proxy/internal/service"
@@ -51,11 +52,16 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 		StateDir:     runtime.StateDir,
 		SecretValues: runtime.SecretValues,
 		Rules:        toProxyRules(runtime.Rules),
+		Egress:       runtime.Egress,
 	})
 	if err != nil {
 		return err
 	}
 
+	var takeRefusals func(string) []*proxypb.Refusal
+	if len(runtime.Egress.Deny) > 0 {
+		takeRefusals = dataPlane.TakeRefusals
+	}
 	adminAPI, err := service.NewGRPCServer(service.RuntimeInfo{
 		ServiceVersion:       runtime.ServiceVersion,
 		AdvertiseProxyURL:    runtime.AdvertiseProxyURL,
@@ -64,6 +70,7 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 		CACertPEM:            dataPlane.CACertPEM(),
 		EnvValues:            runtime.EnvValues,
 		PolicyRevision:       runtime.PolicyRevision,
+		TakeRefusals:         takeRefusals,
 	})
 	if err != nil {
 		shutdownCtx, cancel := context.WithCancel(context.Background())
