@@ -23,7 +23,7 @@ yq -o=json '.' compose.yaml | jq -e '
 		"q15-tei": ["backend"],
 		"q15-web": []
 	} and
-	.services["q15-web"].network_mode == "pasta" and
+	.services["q15-web"].network_mode == "pasta:--splice-only" and
 	(.services | del(.["q15-web"]) | all(.[]; has("network_mode") | not)) and
 	(.services | del(.["q15-web"]) | all(.[]; has("ports") | not))
 ' >/dev/null || die "Compose network isolation contract failed"

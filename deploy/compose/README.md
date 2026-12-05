@@ -3,7 +3,8 @@
 The repository's [compose.yaml](../../compose.yaml) builds the local q15 stack. Server installations
 use [rootless Podman Quadlet](../../docs/deployment.md#rootless-podman-quadlet-stack).
 
-Use Podman 6.0 or later, Netavark 2.x, pasta, and `podman-compose` 1.6 or later.
+Use Podman 6.0 or later, Netavark 2.x, a pasta build that supports `--splice-only`, and
+`podman-compose` 1.6 or later.
 
 ```bash
 make compose-secrets-init
@@ -15,17 +16,18 @@ Fill in the ignored local [secret files](secrets) for your providers and integra
 services. Store provider login state in the `auth` directory so atomic updates to `auth.json` reach
 the agent.
 
-| Network     | Services                             |
-| ----------- | ------------------------------------ |
-| `backend`   | Agent, Postgres, Qdrant, Ollama, TEI |
-| `execution` | Exec and proxy                       |
-| `control`   | Agent and exec                       |
-| pasta       | Web                                  |
+| Network           | Services                             |
+| ----------------- | ------------------------------------ |
+| `backend`         | Agent, Postgres, Qdrant, Ollama, TEI |
+| `execution`       | Exec and proxy                       |
+| `control`         | Agent and exec                       |
+| pasta splice-only | Web                                  |
 
 Compose creates the three bridges under the project name and sets strict isolation on each. The
 control bridge supplies no default route. Agent and exec get their default routes from backend and
 execution, respectively. Exec can reach the Internet directly or through the credential-injecting
-proxy. Web publishes `127.0.0.1:8080` and reaches the agent over the Unix socket.
+proxy. Web publishes `127.0.0.1:8080` and reaches the agent over the Unix socket. Splice-only pasta
+gives web a loopback interface and no outbound IP route.
 
 The stack reuses its named volumes across rebuilds. Keep `/workspace`, `/memory`, and
 `/var/lib/q15/agent` for project files, authored memory, and scheduled jobs. Postgres stores

@@ -74,19 +74,22 @@ atomically by replacing the file.
 ## Rootless Podman Quadlet Stack
 
 The Quadlet stack requires Linux with a systemd user manager, Podman 6.0 or later, Netavark 2.x, and
-pasta. Use `podman version` and `podman info` to check the installed versions and backend.
+a pasta build that supports `--splice-only`. Use `podman version` and `podman info` to check the
+installed versions and backend.
 
-| Network             | Services                                                  | Routing                                                  |
-| ------------------- | --------------------------------------------------------- | -------------------------------------------------------- |
-| `<stack>-backend`   | Agent, Postgres, and any local Qdrant and Ollama services | Default route for agent and its data services            |
-| `<stack>-execution` | Exec and proxy                                            | Default route for exec and proxy                         |
-| `<stack>-control`   | Agent and exec                                            | Shared gRPC link with no default route                   |
-| pasta               | Web                                                       | Standalone networking with HTTP published on `127.0.0.1` |
+| Network             | Services                                                  | Routing                                                 |
+| ------------------- | --------------------------------------------------------- | ------------------------------------------------------- |
+| `<stack>-backend`   | Agent, Postgres, and any local Qdrant and Ollama services | Default route for agent and its data services           |
+| `<stack>-execution` | Exec and proxy                                            | Default route for exec and proxy                        |
+| `<stack>-control`   | Agent and exec                                            | Shared gRPC link with no default route                  |
+| pasta splice-only   | Web                                                       | HTTP published on `127.0.0.1` with no outbound IP route |
 
 Each bridge uses Netavark's
 [strict isolation mode](https://docs.podman.io/en/v6.0.2/markdown/podman-network-create.1.html#opt-o-option).
-Exec can use the credential-injecting proxy or make direct outbound connections. Web connects to the
-agent over the Unix socket in the shared bridge volume, which web mounts read-only.
+Exec can use the credential-injecting proxy or make direct outbound connections. Web uses
+`Network=pasta:--splice-only` for its loopback HTTP publication and connects to the agent over the
+Unix socket in the read-only bridge volume. Splice-only mode leaves web with only a loopback
+interface. See the [pasta manual](https://passt.top/builds/latest/web/passt.1.html).
 
 To migrate a one-network installation, stop the stack with its current units before installing the
 new ones. The renderer removes the old `<stack>-net.network` source file when it carries the stack's
@@ -127,10 +130,10 @@ Before first startup, every long-running q15 stack must provide:
 
 ## Local Podman Compose Stack
 
-Local testing uses the default [compose.yaml](../compose.yaml) with rootless Podman 6.0 or later,
-Netavark 2.x, pasta, and `podman-compose` 1.6 or later. Compose builds the four q15 images from
-[Containerfiles](../containers) and mirrors the Quadlet network layout. The local TEI service joins
-the backend bridge alongside Postgres, Qdrant, and Ollama.
+Local testing uses the default [compose.yaml](../compose.yaml) with the same Podman, Netavark, and
+pasta requirements as Quadlet, plus `podman-compose` 1.6 or later. Compose builds the four q15
+images from [Containerfiles](../containers) and mirrors the Quadlet network layout. The local TEI
+service joins the backend bridge alongside Postgres, Qdrant, and Ollama.
 
 ```bash
 make compose-secrets-init

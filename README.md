@@ -53,7 +53,7 @@ FOR THIS YOU NEED
 
 AND THIS
 · Linux with systemd
-· Rootless Podman 6.0 or later with Netavark 2.x and pasta
+· Rootless Podman 6.0 or later with Netavark 2.x and pasta supporting --splice-only
 · 2 GB RAM for the stack, plus room for the models you pick
 · A model provider: an Ollama API key, your own Ollama server, or any OpenAI-compatible endpoint
 · A passkey-capable authenticator, bound to a device

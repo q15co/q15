@@ -45,7 +45,7 @@ func TestQuadletGenerator(t *testing.T) {
 				var want []string
 				for _, network := range c.networks {
 					if network == webNetwork {
-						want = append(want, "pasta")
+						want = append(want, "pasta:--splice-only")
 						continue
 					}
 					name := profile.resource(string(network))

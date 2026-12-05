@@ -73,7 +73,7 @@ const (
 	backendNetwork   serviceNetwork = "backend"
 	executionNetwork serviceNetwork = "execution"
 	controlNetwork   serviceNetwork = "control"
-	webNetwork       serviceNetwork = "pasta"
+	webNetwork       serviceNetwork = "pasta:--splice-only"
 )
 
 var bridgeNetworks = [...]serviceNetwork{backendNetwork, executionNetwork, controlNetwork}

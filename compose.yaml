@@ -251,7 +251,7 @@ services:
       dockerfile: containers/web.Containerfile
       args:
         NODE_VERSION: ${NODE_VERSION:-24.21.0}
-    network_mode: pasta
+    network_mode: pasta:--splice-only
     user: "65532:1000"
     restart: unless-stopped
     init: true

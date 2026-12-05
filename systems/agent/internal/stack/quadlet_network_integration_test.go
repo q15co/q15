@@ -50,6 +50,22 @@ for server in servers[1:]:
 servers[0].serve_forever()
 `
 
+const webEgressProbe = `
+import errno, socket
+
+interfaces = [name for _, name in socket.if_nameindex()]
+if interfaces != ["lo"]:
+    raise RuntimeError(f"expected only loopback, got {interfaces}")
+
+for address in ("169.254.1.2", "192.0.2.1", "2001:db8::1"):
+    try:
+        with socket.create_connection((address, 443), timeout=1):
+            raise RuntimeError(f"unexpected connection to {address}")
+    except OSError as err:
+        if err.errno != errno.ENETUNREACH:
+            raise RuntimeError(f"expected no route to {address}, got {err}") from err
+`
+
 func TestQuadletRootlessNetworking(t *testing.T) {
 	if os.Getenv("Q15_TEST_QUADLET_NETWORK") != "1" {
 		t.Skip("set Q15_TEST_QUADLET_NETWORK=1 to run rootless Podman fixtures")
@@ -245,6 +261,8 @@ func TestQuadletRootlessNetworking(t *testing.T) {
 			t.Errorf("direct Internet from %s: %v\n%s", service, err, out)
 		}
 	}
+	podman("exec", profile.resource("web"), "python3", "-c", webEgressProbe)
+
 	for service, network := range map[string]string{"agent": "backend", "exec": "execution"} {
 		name := profile.resource(service)
 		format := fmt.Sprintf(

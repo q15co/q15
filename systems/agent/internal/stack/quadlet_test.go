@@ -262,7 +262,7 @@ func TestQuadletNetworkTopology(t *testing.T) {
 		"postgres": {"q15-backend.network"},
 		"qdrant":   {"q15-backend.network"},
 		"ollama":   {"q15-backend.network"},
-		"web":      {"pasta"},
+		"web":      {"pasta:--splice-only"},
 	} {
 		if got := units["q15-"+service+".container"]["Network"]; !slices.Equal(got, networks) {
 			t.Errorf("%s: Network = %v, want %v", service, got, networks)
