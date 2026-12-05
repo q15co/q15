@@ -39,7 +39,7 @@ func TestBodyScanBlocksMarkersBeforeForwarding(t *testing.T) {
 	upstream := httptest.NewTLSServer(
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			requests.Add(1)
-			w.WriteHeader(http.StatusNoContent)
+			_, _ = io.WriteString(w, "ok")
 		}),
 	)
 	t.Cleanup(upstream.Close)
@@ -50,17 +50,27 @@ func TestBodyScanBlocksMarkersBeforeForwarding(t *testing.T) {
 	client := newMITMProxyClient(t, server)
 	t.Cleanup(client.CloseIdleConnections)
 	marker := []byte(testMarker)
+	payload := bytes.Repeat([]byte("fixture="+testMarker+"\n"), 256)
+	hexMarker := []byte(hex.EncodeToString(marker))
 	var gzipBody, deflateBody, rawDeflateBody, brotliBody, nested, layered bytes.Buffer
-	writeScanFixture(t, gzip.NewWriter(&gzipBody), marker)
-	writeScanFixture(t, zlib.NewWriter(&deflateBody), marker)
+	writeScanFixture(t, gzip.NewWriter(&gzipBody), payload)
+	writeScanFixture(t, zlib.NewWriter(&deflateBody), payload)
 	rawDeflate, err := flate.NewWriter(&rawDeflateBody, flate.DefaultCompression)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeScanFixture(t, rawDeflate, marker)
-	writeScanFixture(t, brotli.NewWriter(&brotliBody), marker)
-	writeScanFixture(t, gzip.NewWriter(&nested), []byte(hex.EncodeToString(marker)))
+	writeScanFixture(t, rawDeflate, payload)
+	writeScanFixture(t, brotli.NewWriter(&brotliBody), payload)
+	writeScanFixture(t, gzip.NewWriter(&nested), bytes.Repeat(hexMarker, 256))
 	writeScanFixture(t, brotli.NewWriter(&layered), nested.Bytes())
+	for name, compressed := range map[string][]byte{
+		"gzip": gzipBody.Bytes(), "deflate": deflateBody.Bytes(), "raw-deflate": rawDeflateBody.Bytes(),
+		"Brotli": brotliBody.Bytes(), "nested": nested.Bytes(), "three-layers": layered.Bytes(),
+	} {
+		if bytes.Contains(compressed, marker) || bytes.Contains(compressed, hexMarker) {
+			t.Fatalf("%s fixture exposes the marker without decompression", name)
+		}
+	}
 	split, splitType := scanMultipartFixture(t, nil, "Q15TEST", "MARKER-1")
 	partHeader, partHeaderType := scanMultipartFixture(
 		t,
@@ -73,8 +83,8 @@ func TestBodyScanBlocksMarkersBeforeForwarding(t *testing.T) {
 		"UTE1VEVT\r\nVE1BUktFUi0x",
 	)
 	for _, tt := range []struct {
-		name, encoding, contentType, query, header string
-		body                                       []byte
+		name, encoding, contentType, target, header string
+		body                                        []byte
 	}{
 		{name: "literal", body: marker},
 		{name: "gzip", encoding: "gzip", body: gzipBody.Bytes()},
@@ -90,12 +100,15 @@ func TestBodyScanBlocksMarkersBeforeForwarding(t *testing.T) {
 		{name: "multipart-split", contentType: splitType, body: split},
 		{name: "multipart-header", contentType: partHeaderType, body: partHeader},
 		{name: "multipart-transfer-encoding", contentType: transferType, body: transferEncoded},
-		{name: "query", query: "?value=%5115TESTMARKER-1&bad=%xx"},
+		{name: "query", target: "?value=%5115TESTMARKER-1&bad=%xx"},
+		{name: "path", target: "/%5115TESTMARKER-1"},
 		{name: "header", header: testMarker},
+		{name: "percent-encoded-header", header: "%5115TESTMARKER-1"},
+		{name: "form-with-unknown-coding", encoding: "unrecognized", contentType: "application/x-www-form-urlencoded", body: []byte("value=%5115TESTMARKER-1")},
 		{name: "after-64-KiB", body: append(bytes.Repeat([]byte{'a'}, 64<<10), marker...)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := newScanRequest(t, upstream.URL+tt.query, bytes.NewReader(tt.body))
+			req := newScanRequest(t, upstream.URL+tt.target, bytes.NewReader(tt.body))
 			if tt.encoding != "" {
 				req.Header.Set("Content-Encoding", tt.encoding)
 			}
@@ -111,9 +124,25 @@ func TestBodyScanBlocksMarkersBeforeForwarding(t *testing.T) {
 	if got := requests.Load(); got != 0 {
 		t.Fatalf("upstream received %d blocked requests", got)
 	}
+	t.Run("gzip-without-content-encoding", func(t *testing.T) {
+		req := newScanRequest(t, upstream.URL, bytes.NewReader(gzipBody.Bytes()))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || requests.Load() != 1 {
+			t.Fatalf(
+				"unlabeled binary body got %s, upstream requests = %d",
+				resp.Status,
+				requests.Load(),
+			)
+		}
+	})
 }
 
 func TestBodyScanRunsAfterRequestMutation(t *testing.T) {
+	log := captureScanLog(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("upstream received a request with an injected marker")
 	}))
@@ -131,13 +160,14 @@ func TestBodyScanRunsAfterRequestMutation(t *testing.T) {
 	client := newProxyClient(t, server)
 	t.Cleanup(client.CloseIdleConnections)
 	assertScanBlock(t, client, newScanRequest(t, upstream.URL, nil), blockMarker)
+	entry := log.take()
+	if !strings.Contains(entry, `"marker_line":3`) || strings.Contains(entry, testMarker) {
+		t.Fatal("egress decision must identify the marker file line without including its contents")
+	}
 }
 
 func TestBodyScanForwardsCleanUploadsAndLogsAnomalies(t *testing.T) {
-	var log scanLog
-	previousLogger := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
-	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	log := captureScanLog(t)
 	badMultipart, badMultipartType := scanMultipartFixture(
 		t,
 		textproto.MIMEHeader{"Content-Type": {"image/png"}},
@@ -146,7 +176,6 @@ func TestBodyScanForwardsCleanUploadsAndLogsAnomalies(t *testing.T) {
 	uploads := map[string][]byte{
 		"/binary":    bytes.Repeat([]byte{0xff, 0x00, 0x01, 0x02}, 2<<20),
 		"/chunked":   []byte(strings.ToLower(testMarker)),
-		"/bad-gzip":  []byte("malformed gzip"),
 		"/multipart": badMultipart,
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,10 +197,9 @@ func TestBodyScanForwardsCleanUploadsAndLogsAnomalies(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	client := newProxyClient(t, startBodyScanProxy(t, 0))
 	t.Cleanup(client.CloseIdleConnections)
-	for _, tt := range []struct{ path, encoding, contentType, anomaly string }{
+	for _, tt := range []struct{ path, contentType, anomaly string }{
 		{path: "/binary", anomaly: anomalyUTF8},
 		{path: "/chunked"},
-		{path: "/bad-gzip", encoding: "gzip", anomaly: anomalyDecode},
 		{path: "/multipart", contentType: badMultipartType, anomaly: anomalyPartType},
 	} {
 		t.Run(tt.path[1:], func(t *testing.T) {
@@ -180,9 +208,6 @@ func TestBodyScanForwardsCleanUploadsAndLogsAnomalies(t *testing.T) {
 				body = io.NopCloser(body)
 			}
 			req := newScanRequest(t, upstream.URL+tt.path, body)
-			if tt.encoding != "" {
-				req.Header.Set("Content-Encoding", tt.encoding)
-			}
 			if tt.contentType != "" {
 				req.Header.Set("Content-Type", tt.contentType)
 			}
@@ -200,6 +225,77 @@ func TestBodyScanForwardsCleanUploadsAndLogsAnomalies(t *testing.T) {
 					`"action":"allow","rule":"","anomalies":["`+tt.anomaly+`"]`,
 				) {
 				t.Fatalf("egress decision missing anomaly %q", tt.anomaly)
+			}
+		})
+	}
+}
+
+func TestBodyScanRefusesIncompleteInspection(t *testing.T) {
+	log := captureScanLog(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("upstream received a request that could not be inspected")
+	}))
+	t.Cleanup(upstream.Close)
+	client := newProxyClient(t, startBodyScanProxy(t, 0))
+	t.Cleanup(client.CloseIdleConnections)
+	deepBody := []byte("clean")
+	for range maxDecodeLayers + 1 {
+		var encoded bytes.Buffer
+		writeScanFixture(t, gzip.NewWriter(&encoded), deepBody)
+		deepBody = encoded.Bytes()
+	}
+	var corrupt bytes.Buffer
+	writeScanFixture(t, gzip.NewWriter(&corrupt), []byte("clean"))
+	corruptBody := corrupt.Bytes()
+	corruptBody[len(corruptBody)-8] ^= 1
+	for _, tt := range []struct {
+		name, target, failure, coding string
+		headers                       http.Header
+		body                          []byte
+	}{
+		{
+			name: "corrupt-gzip", failure: "invalid_encoding", coding: "gzip",
+			headers: http.Header{"Content-Encoding": {"gzip"}}, body: corruptBody,
+		},
+		{
+			name: "unknown-coding", failure: "unsupported_encoding", coding: "zstd",
+			headers: http.Header{"Content-Encoding": {"zstd"}}, body: []byte("clean"),
+		},
+		{
+			name: "four-codings", failure: "decode_depth_exceeded", coding: "gzip",
+			headers: http.Header{"Content-Encoding": {"gzip, gzip, gzip, gzip"}}, body: deepBody,
+		},
+		{
+			name: "malformed-multipart", failure: "malformed_multipart",
+			headers: http.Header{"Content-Type": {"multipart/form-data; boundary=example"}},
+			body:    []byte("--example\r\nX-Test: part\r\n\r\nclean"),
+		},
+		{
+			name: "four-query-encodings", failure: "decode_depth_exceeded",
+			target: "/?value=%25252541",
+		},
+		{
+			name: "websocket-upgrade", failure: "protocol_upgrade",
+			headers: http.Header{"Connection": {"keep-alive, Upgrade"}, "Upgrade": {"websocket"}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newScanRequest(t, upstream.URL+tt.target, bytes.NewReader(tt.body))
+			if len(tt.body) == 0 {
+				req.Method = http.MethodGet
+			}
+			if tt.headers != nil {
+				req.Header = tt.headers
+			}
+			assertScanBlock(t, client, req, blockUnreadable)
+			entry := log.take()
+			if !strings.Contains(entry, `"inspection_failure":"`+tt.failure+`"`) ||
+				tt.coding != "" && !strings.Contains(entry, `"content_coding":"`+tt.coding+`"`) {
+				t.Fatalf(
+					"egress decision missing inspection failure %q or coding %q",
+					tt.failure,
+					tt.coding,
+				)
 			}
 		})
 	}
@@ -225,10 +321,24 @@ func TestBodyScanBlocksOversizeAndUnreadableBodies(t *testing.T) {
 		req.Header.Set("Content-Encoding", "gzip")
 		assertScanBlock(t, client, req, blockOversize)
 	})
+	t.Run("cumulative-decode-expansion", func(t *testing.T) {
+		var inner, outer bytes.Buffer
+		writeScanFixture(t, gzip.NewWriter(&inner), make([]byte, limit-1))
+		writeScanFixture(t, gzip.NewWriter(&outer), inner.Bytes())
+		req := newScanRequest(t, upstream.URL, &outer)
+		req.Header.Set("Content-Encoding", "gzip, gzip")
+		assertScanBlock(t, client, req, blockOversize)
+	})
 	t.Run("unreadable", func(t *testing.T) {
 		req := newScanRequest(t, upstream.URL, iotest.ErrReader(errors.New("test read failure")))
 		_, resp := server.handleRequest(req, &goproxy.ProxyCtx{Req: req})
 		assertScanBlockResponse(t, resp, blockUnreadable)
+	})
+	t.Run("request-metadata", func(t *testing.T) {
+		req := newScanRequest(t, upstream.URL, nil)
+		req.Header.Set("X-Test", strings.Repeat("a", http.DefaultMaxHeaderBytes))
+		_, resp := server.handleRequest(req, &goproxy.ProxyCtx{Req: req})
+		assertScanBlockResponse(t, resp, blockOversize)
 	})
 }
 
@@ -327,6 +437,15 @@ func TestBodyScanRejectsUnreadableMarkerFileAtStartup(t *testing.T) {
 type scanLog struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
+}
+
+func captureScanLog(t *testing.T) *scanLog {
+	t.Helper()
+	log := &scanLog{}
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(log, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	return log
 }
 
 func (l *scanLog) Write(p []byte) (int, error) {

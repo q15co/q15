@@ -195,6 +195,7 @@ func TestEgressExplicitTunnelPassesRawTraffic(t *testing.T) {
 	server, err := startTestProxy(t.Context(), t, Config{
 		Rules: []Rule{{Name: "mutation", MatchHosts: []string{host}}},
 		Egress: policy.Egress{
+			MarkersFile: scanMarkerFile(t),
 			Tunnel: []policy.TunnelRule{
 				{Name: "raw", Host: host, Port: port, Reason: "test echo protocol"},
 			},

@@ -37,9 +37,14 @@ const (
 )
 
 type bodyScanner struct {
-	markers      [][]byte
+	markers      []bodyMarker
 	minimumMatch int
 	maxBodyBytes int64
+}
+
+type bodyMarker struct {
+	value []byte
+	line  int
 }
 
 func newBodyScanner(egress policy.Egress) (bodyScanner, error) {
@@ -54,13 +59,15 @@ func newBodyScanner(egress policy.Egress) (bodyScanner, error) {
 	if err != nil {
 		return bodyScanner{}, fmt.Errorf("load egress markers: %w", err)
 	}
+	lineNumber := 0
 	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		lineNumber++
 		line = bytes.TrimSuffix(line, []byte{'\r'})
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) == 0 || trimmed[0] == '#' {
 			continue
 		}
-		scanner.markers = append(scanner.markers, line)
+		scanner.markers = append(scanner.markers, bodyMarker{value: line, line: lineNumber})
 		if scanner.minimumMatch == 0 || len(line) < scanner.minimumMatch {
 			scanner.minimumMatch = len(line)
 		}
@@ -69,18 +76,29 @@ func newBodyScanner(egress policy.Egress) (bodyScanner, error) {
 }
 
 type scanResult struct {
-	scanner        bodyScanner
-	reason         string
-	location       string
-	marker         string
-	anomalies      []string
-	bodyIncomplete bool
+	scanner          bodyScanner
+	reason           string
+	location         string
+	markerLine       int
+	anomalies        []string
+	bodyIncomplete   bool
+	decodedRemaining int64
+	inspection       inspectionFailure
+}
+
+type inspectionFailure struct {
+	kind     string
+	location string
+	coding   string
 }
 
 func (s bodyScanner) scan(req *http.Request) scanResult {
-	scan := scanResult{scanner: s}
-	if req.Body != nil && req.Body != http.NoBody {
-		body, err := readScanBytes(req.Body, s.maxBodyBytes)
+	scan := scanResult{scanner: s, decodedRemaining: s.maxBodyBytes}
+	hasBody := req.Body != nil && req.Body != http.NoBody
+	var body []byte
+	if hasBody {
+		var err error
+		body, err = readScanBytes(req.Body, s.maxBodyBytes)
 		switch {
 		case errors.Is(err, errScanOversize):
 			scan.reason = blockOversize
@@ -101,13 +119,59 @@ func (s bodyScanner) scan(req *http.Request) scanResult {
 		if len(req.Trailer) == 0 {
 			req.TransferEncoding = nil
 		}
-		scan.scanBody(body, req.Header, 0, s.maxBodyBytes, "body")
 	}
-	scan.scanForm([]byte(req.URL.RawQuery), 0, "query")
+	if !requestMetadataFits(req) {
+		scan.reason, scan.location = blockOversize, "request_metadata"
+		return scan
+	}
+	if hasBody {
+		scan.scanBody(body, req.Header, 0, "body")
+	}
+	scan.scanEscaped([]byte(req.URL.RawQuery), 0, "query", true)
+	scan.scanEscaped([]byte(req.URL.EscapedPath()), 0, "path", false)
 	scan.scanValue([]byte(req.Host), 0, "header")
-	scan.scanHeaders(req.Header, 0, "header", false)
-	scan.scanHeaders(req.Trailer, 0, "trailer", false)
+	scan.scanHeaders(req.Header, 0, "header")
+	scan.scanHeaders(req.Trailer, 0, "trailer")
+	if scan.reason == "" && len(s.markers) != 0 {
+		if scan.inspection.kind == "" && requestsProtocolUpgrade(req.Header) {
+			scan.inspection = inspectionFailure{kind: "protocol_upgrade", location: "header"}
+		}
+		if scan.inspection.kind != "" {
+			scan.reason, scan.location = blockUnreadable, scan.inspection.location
+		}
+	}
 	return scan
+}
+
+func requestMetadataFits(req *http.Request) bool {
+	remaining := http.DefaultMaxHeaderBytes - len(req.Host) - len(req.URL.RawQuery) -
+		max(len(req.URL.Path), len(req.URL.RawPath))
+	for _, headers := range []http.Header{req.Header, req.Trailer} {
+		for name, values := range headers {
+			remaining -= len(name)
+			for _, value := range values {
+				remaining -= len(value)
+				if remaining < 0 {
+					return false
+				}
+			}
+		}
+	}
+	return remaining >= 0
+}
+
+func requestsProtocolUpgrade(headers http.Header) bool {
+	if headers.Get("Upgrade") != "" {
+		return true
+	}
+	for _, value := range headers.Values("Connection") {
+		for token := range strings.SplitSeq(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *scanResult) logAttrs() []slog.Attr {
@@ -118,10 +182,38 @@ func (s *scanResult) logAttrs() []slog.Attr {
 	if s.reason != "" {
 		attrs = append(attrs, slog.String("reason", s.reason), slog.String("location", s.location))
 	}
-	if s.marker != "" {
-		attrs = append(attrs, slog.String("marker", s.marker))
+	if s.markerLine != 0 {
+		attrs = append(attrs, slog.Int("marker_line", s.markerLine))
+	}
+	if s.inspection.kind != "" {
+		attrs = append(attrs, slog.String("inspection_failure", s.inspection.kind))
+		if s.reason == "" {
+			attrs = append(attrs, slog.String("location", s.inspection.location))
+		}
+		if coding := s.inspection.coding; s.markerLine == 0 && isLoggableCoding(coding) {
+			attrs = append(attrs, slog.String("content_coding", coding))
+		}
 	}
 	return attrs
+}
+
+func isLoggableCoding(coding string) bool {
+	if len(coding) == 0 || len(coding) > 64 {
+		return false
+	}
+	for _, c := range coding {
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *scanResult) failDecode(kind, location, coding string) {
+	s.flag(anomalyDecode)
+	if s.inspection.kind == "" {
+		s.inspection = inspectionFailure{kind: kind, location: location, coding: coding}
+	}
 }
 
 func (s *scanResult) flag(anomaly string) {
@@ -135,17 +227,20 @@ func (s *scanResult) match(data []byte, location string) bool {
 		return true
 	}
 	for _, marker := range s.scanner.markers {
-		if bytes.Contains(data, marker) {
+		if bytes.Contains(data, marker.value) {
 			s.reason = blockMarker
 			s.location = location
-			s.marker = string(marker)
+			s.markerLine = marker.line
 			return true
 		}
 	}
 	return false
 }
 
-var errScanOversize = errors.New("scan byte limit exceeded")
+var (
+	errScanOversize  = errors.New("scan byte limit exceeded")
+	errUnknownCoding = errors.New("unsupported content encoding")
+)
 
 func readScanBytes(r io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
@@ -159,7 +254,6 @@ func (s *scanResult) scanBody(
 	data []byte,
 	headers http.Header,
 	depth int,
-	limit int64,
 	location string,
 ) []byte {
 	if s.match(data, location) {
@@ -167,20 +261,24 @@ func (s *scanResult) scanBody(
 	}
 	for _, coding := range bodyCodings(headers) {
 		if depth == maxDecodeLayers {
-			s.flag(anomalyDecode)
-			return data
+			s.failDecode("decode_depth_exceeded", location, coding)
+			break
 		}
 		depth++
-		decoded, err := decodeBody(data, coding, limit)
+		decoded, err := decodeBody(data, coding, s.decodedRemaining)
+		s.decodedRemaining -= int64(len(decoded))
 		if errors.Is(err, errScanOversize) {
 			s.reason, s.location = blockOversize, location
 			return nil
 		}
 		if err != nil {
-			s.flag(anomalyDecode)
+			kind := "invalid_encoding"
+			if errors.Is(err, errUnknownCoding) {
+				kind = "unsupported_encoding"
+			}
+			s.failDecode(kind, location, coding)
 			s.scanValue(decoded, depth, location)
-			s.scanValue(data, depth, location)
-			return data
+			break
 		}
 		data = decoded
 		if s.match(data, location) {
@@ -189,16 +287,20 @@ func (s *scanResult) scanBody(
 	}
 	mediaType, params, err := mime.ParseMediaType(headers.Get("Content-Type"))
 	if err != nil && headers.Get("Content-Type") != "" {
-		s.flag(anomalyDecode)
+		s.failDecode("invalid_content_type", location, "")
 	}
 	switch {
 	case strings.HasPrefix(mediaType, "multipart/"):
-		if depth < maxDecodeLayers && params["boundary"] != "" {
-			return s.scanMultipart(data, params["boundary"], depth+1, limit)
+		switch {
+		case depth == maxDecodeLayers:
+			s.failDecode("decode_depth_exceeded", location, "")
+		case params["boundary"] == "":
+			s.failDecode("malformed_multipart", location, "")
+		default:
+			return s.scanMultipart(data, params["boundary"], depth+1)
 		}
-		s.flag(anomalyDecode)
 	case mediaType == "application/x-www-form-urlencoded":
-		data = s.scanForm(data, depth, location)
+		data = s.scanEscaped(data, depth, location, true)
 	default:
 		s.scanValue(data, depth, location)
 	}
@@ -212,13 +314,14 @@ func bodyCodings(headers http.Header) []string {
 	var codings []string
 	for _, value := range headers.Values("Content-Encoding") {
 		for coding := range strings.SplitSeq(value, ",") {
-			coding = strings.ToLower(strings.TrimSpace(coding))
-			if coding != "" && coding != "identity" {
+			coding = strings.TrimSpace(coding)
+			if coding != "" && !strings.EqualFold(coding, "identity") {
 				codings = append(codings, coding)
 			}
 		}
 	}
-	switch transfer := strings.ToLower(strings.TrimSpace(headers.Get("Content-Transfer-Encoding"))); transfer {
+	transfer := strings.TrimSpace(headers.Get("Content-Transfer-Encoding"))
+	switch strings.ToLower(transfer) {
 	case "", "7bit", "8bit", "binary":
 	default:
 		codings = append(codings, transfer)
@@ -231,7 +334,7 @@ func decodeBody(data []byte, coding string, limit int64) ([]byte, error) {
 	input := bytes.NewReader(data)
 	var reader io.ReadCloser
 	var err error
-	switch coding {
+	switch strings.ToLower(coding) {
 	case "gzip":
 		reader, err = gzip.NewReader(input)
 	case "deflate":
@@ -247,7 +350,7 @@ func decodeBody(data []byte, coding string, limit int64) ([]byte, error) {
 	case "quoted-printable":
 		reader = io.NopCloser(quotedprintable.NewReader(input))
 	default:
-		return nil, fmt.Errorf("unsupported content encoding")
+		return nil, errUnknownCoding
 	}
 	if err != nil {
 		return nil, err
@@ -256,19 +359,20 @@ func decodeBody(data []byte, coding string, limit int64) ([]byte, error) {
 	return readScanBytes(reader, limit)
 }
 
-func (s *scanResult) scanMultipart(data []byte, boundary string, depth int, limit int64) []byte {
+func (s *scanResult) scanMultipart(data []byte, boundary string, depth int) []byte {
 	reader := multipart.NewReader(bytes.NewReader(data), boundary)
+	limit := s.scanner.maxBodyBytes
 	var joined []byte
 	for s.reason == "" {
 		part, err := reader.NextRawPart()
 		if err != nil {
 			if err != io.EOF {
-				s.flag(anomalyDecode)
+				s.failDecode("malformed_multipart", "multipart_body", "")
 			}
 			break
 		}
 		headers := http.Header(part.Header)
-		s.scanHeaders(headers, depth, "multipart_header", true)
+		s.scanHeaders(headers, depth, "multipart_header")
 		if s.reason != "" {
 			break
 		}
@@ -278,9 +382,9 @@ func (s *scanResult) scanMultipart(data []byte, boundary string, depth int, limi
 			break
 		}
 		if err != nil {
-			s.flag(anomalyDecode)
+			s.failDecode("malformed_multipart", "multipart_body", "")
 		}
-		payload = s.scanBody(payload, headers, depth, limit, "multipart_body")
+		payload = s.scanBody(payload, headers, depth, "multipart_body")
 		if partTypeMismatch(headers.Get("Content-Type"), payload) {
 			s.flag(anomalyPartType)
 		}
@@ -318,18 +422,11 @@ func partTypeMismatch(declared string, payload []byte) bool {
 	}
 }
 
-func (s *scanResult) scanHeaders(
-	headers http.Header,
-	depth int,
-	location string,
-	includeNames bool,
-) {
+func (s *scanResult) scanHeaders(headers http.Header, depth int, location string) {
 	for _, name := range slices.Sorted(maps.Keys(headers)) {
-		if includeNames {
-			s.scanValue([]byte(name), depth, location)
-		}
+		s.scanValue([]byte(name), depth, location)
 		for _, value := range headers[name] {
-			s.scanValue([]byte(value), depth, location)
+			s.scanEscaped([]byte(value), depth, location, false)
 		}
 		if s.reason != "" {
 			return
@@ -337,33 +434,51 @@ func (s *scanResult) scanHeaders(
 	}
 }
 
-func (s *scanResult) scanForm(data []byte, depth int, location string) []byte {
-	first := true
-	for {
+func (s *scanResult) scanEscaped(data []byte, depth int, location string, form bool) []byte {
+	for first := true; ; first = false {
 		s.scanValue(data, depth, location)
-		if s.reason != "" || depth == maxDecodeLayers || !bytes.ContainsAny(data, "%+") {
+		formPlus := form && first && bytes.IndexByte(data, '+') >= 0
+		if s.reason != "" || bytes.IndexByte(data, '%') < 0 && !formPlus {
 			return data
 		}
-		decoded, malformed := unescapeForm(data)
-		if malformed && first {
-			s.flag(anomalyDecode)
+		if depth == maxDecodeLayers {
+			if (form || location == "path") && (formPlus || hasPercentEscape(data)) {
+				s.failDecode("decode_depth_exceeded", location, "")
+			}
+			return data
+		}
+		decoded, malformed := unescapeValue(data, form && first)
+		if malformed && first && form {
+			s.failDecode("malformed_percent_encoding", location, "")
 		}
 		if bytes.Equal(decoded, data) {
 			return data
 		}
 		data = decoded
 		depth++
-		first = false
 	}
 }
 
-func unescapeForm(data []byte) ([]byte, bool) {
+func hasPercentEscape(data []byte) bool {
+	for i := 0; i+2 < len(data); i++ {
+		if data[i] == '%' && isHexDigit(data[i+1]) && isHexDigit(data[i+2]) {
+			return true
+		}
+	}
+	return false
+}
+
+func unescapeValue(data []byte, plusAsSpace bool) ([]byte, bool) {
 	decoded := make([]byte, 0, len(data))
 	malformed := false
 	for i := 0; i < len(data); i++ {
 		switch data[i] {
 		case '+':
-			decoded = append(decoded, ' ')
+			value := byte('+')
+			if plusAsSpace {
+				value = ' '
+			}
+			decoded = append(decoded, value)
 		case '%':
 			if i+2 < len(data) && isHexDigit(data[i+1]) && isHexDigit(data[i+2]) {
 				var value [1]byte
