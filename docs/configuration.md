@@ -392,8 +392,14 @@ the path is set and the file cannot be read, the proxy fails to start. The defau
 applies the body cap with an empty marker set.
 
 After applying request rules, the proxy scans request bodies, URL paths and query strings, headers,
-and trailers for markers, including rule-injected values. It checks up to three decoding layers,
-including gzip, deflate, Brotli, percent encoding, base64, hex, and multipart headers and payloads.
+and trailers for markers, including rule-injected values. It recognizes gzip, deflate, Brotli,
+percent encoding, base64, hex, and multipart headers and payloads.
+
+The scan has a fixed limit of three layers along each chain of nested encodings. Each decoding step
+and each multipart envelope consumes one layer. A gzipped multipart upload uses two layers before
+the proxy scans the parts, leaving one layer per part. Workflows that need more layers must reduce
+the nesting in the request.
+
 Response bodies stream through the proxy. `egress.max_body_bytes` defaults to 32 MiB (33,554,432
 bytes). It bounds the incoming body, cumulative output from declared codecs, and combined decoded
 multipart payload. An upload larger than the cap fails, and the operator can raise the cap if a
@@ -406,7 +412,8 @@ decoded output, or request metadata exceeded its cap. `unreadable` means the pro
 the incoming body or, with markers loaded, could not complete inspection. That includes malformed
 multipart bodies, unsupported or invalid declared encodings, and protocol upgrades. Reaching the
 depth limit with another recognizable encoding also causes a refusal, including percent escapes and
-base64 or hex tokens. Invalid UTF-8 and multipart content-type mismatches are logged as advisory
+base64 or hex tokens. At that depth, a long identifier that resembles an encoded token can trigger
+the same refusal. Invalid UTF-8 and multipart content-type mismatches are logged as advisory
 anomalies.
 
 The egress decision log includes the `reason` and `location` of a block. An `inspection_failure`
