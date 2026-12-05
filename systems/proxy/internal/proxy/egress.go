@@ -95,10 +95,7 @@ func (s *Server) handleConnect(
 		}
 	}
 	logAccess(req.Method, target, "allow", "")
-	if s.shouldMITMHost(target.host) {
-		return s.mitmAction, authority
-	}
-	return goproxy.OkConnect, authority
+	return s.mitmAction, authority
 }
 
 func connectAuthority(raw string, target destination) string {
