@@ -280,6 +280,11 @@ type Session struct {
 	logEvicted    bool
 	droppedEvents int
 	parentTurn    int64
+	// effectiveTools is the sorted set of tool names the child engine can
+	// actually call, captured from the registry handed to the engine at
+	// Start. Immutable after construction, it is surfaced in the spawn/read
+	// header so the parent sees the real grant, not the requested names (#439).
+	effectiveTools []string
 	// origin is the chat that spawned the session. It is captured at Start
 	// because the session outlives the dispatch context that carries it.
 	origin         turnctx.Origin
@@ -378,6 +383,9 @@ func (m *Manager) Start(req StartRequest) (*Session, error) {
 	// FilterToolRegistry iterates the base registry.
 	allowedTools := unionAllowedTools(req.AllowedTools, skills)
 	registry := agent.FilterToolRegistry(m.tools, allowedTools)
+	// Report only the tools this filtered registry actually exposes to the
+	// engine, not the requested names: a grant with no base tool is not usable.
+	effectiveTools := effectiveToolNames(registry)
 	engine := agent.NewEngine(client, registry, []string{modelCfg.Ref})
 	engine.SetMaxTurns(req.MaxTurns)
 	engine.SetModelResponseIdleTimeout(defaultModelIdleTimeout)
@@ -414,19 +422,20 @@ func (m *Manager) Start(req StartRequest) (*Session, error) {
 		return nil, err
 	}
 	s := &Session{
-		ID:            id,
-		Model:         modelCfg.Ref,
-		Task:          req.Task,
-		Status:        "running",
-		CreatedAt:     time.Now(),
-		messages:      messages,
-		cancel:        cancel,
-		done:          make(chan struct{}),
-		resultReady:   make(chan struct{}),
-		spawnReturned: req.spawnReturned,
-		parentTurn:    req.ParentTurn,
-		origin:        req.Origin,
-		runID:         m.runID,
+		ID:             id,
+		Model:          modelCfg.Ref,
+		Task:           req.Task,
+		Status:         "running",
+		CreatedAt:      time.Now(),
+		messages:       messages,
+		cancel:         cancel,
+		done:           make(chan struct{}),
+		resultReady:    make(chan struct{}),
+		spawnReturned:  req.spawnReturned,
+		parentTurn:     req.ParentTurn,
+		origin:         req.Origin,
+		runID:          m.runID,
+		effectiveTools: effectiveTools,
 	}
 	if m.records != nil {
 		s.recordPath = m.records.path(id)
@@ -693,6 +702,16 @@ func (m *Manager) List(state string, limit int) []*Session {
 	return out
 }
 
+// toolsDescription renders the value for the "Tools:" line: the sorted,
+// comma-space separated effective tool names, or "none" when the child has no
+// callable tools (including sessions built without a spawn report).
+func (s *Session) toolsDescription() string {
+	if len(s.effectiveTools) == 0 {
+		return "none"
+	}
+	return strings.Join(s.effectiveTools, ", ")
+}
+
 func (s *Session) Read(after, maxChars int) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -701,7 +720,8 @@ func (s *Session) Read(after, maxChars int) string {
 	}
 	footer := fmt.Sprintf("Next-Event-Index: %d", s.droppedEvents+len(s.events))
 	var b strings.Builder
-	fmt.Fprintf(&b, "Session-ID: %s\nStatus: %s\n", s.ID, s.Status)
+	fmt.Fprintf(&b, "Session-ID: %s\nStatus: %s\nTools: %s\n",
+		s.ID, s.Status, s.toolsDescription())
 	if s.err != nil {
 		fmt.Fprintf(&b, "Error: %v\n", s.err)
 	}
@@ -816,7 +836,7 @@ func (t *Spawn) Definition() agent.ToolDefinition {
 		PromptGuidance: []string{
 			"Use for isolated delegated work; provide only sanitized context.",
 			"Use a vision-capable model when delegating analysis of media refs such as media://sha256/... attachments.",
-			"Default tools allowlist is empty; explicitly grant only needed tools.",
+			"Grant only the tools the task needs via `tools`; a spawn given no tools can only reply with text, so a tool-using child needs an explicit grant.",
 			"max_turns counts model responses, includes a final answer-only turn without tools, and is shared with queued follow-up messages.",
 			"A session keeps running after the chat turn that spawned it ends; it stops by completing or failing, through subagent_kill, or at process shutdown.",
 			"Poll a spawned session's progress later with subagent_read or subagent_list.",
@@ -832,8 +852,9 @@ func (t *Spawn) Definition() agent.ToolDefinition {
 				"task":    map[string]string{"type": "string"},
 				"context": map[string]string{"type": "string"},
 				"tools": map[string]any{
-					"type":  "array",
-					"items": map[string]string{"type": "string"},
+					"type":        "array",
+					"description": "Tool names to grant the child; omitted or empty grants no tools. Pass only names the child may use.",
+					"items":       map[string]string{"type": "string"},
 				},
 				"skills": map[string]any{
 					"type":        "array",
@@ -918,7 +939,10 @@ func (t *Spawn) Run(ctx context.Context, args string) (string, error) {
 		case <-time.After(time.Duration(wait) * time.Second):
 		}
 	}
-	return fmt.Sprintf("Session-ID: %s\nStatus: running\nNext-Event-Index: 0", s.ID), nil
+	return fmt.Sprintf(
+		"Session-ID: %s\nStatus: running\nTools: %s\nNext-Event-Index: 0",
+		s.ID, s.toolsDescription(),
+	), nil
 }
 
 // Read polls delegated sub-agent events.
@@ -1164,6 +1188,27 @@ func (m *Manager) resolveSkillRefs(refs []string) ([]Skill, error) {
 		resolved = append(resolved, skill)
 	}
 	return resolved, nil
+}
+
+// effectiveToolNames returns the sorted names of the tools the child engine
+// can actually call. It reads the definitions of the registry handed to the
+// engine, which is the allowlist already intersected with the base runtime, so
+// a requested name with no registered tool never appears in the spawn report
+// (#439).
+func effectiveToolNames(registry agent.ToolRegistry) []string {
+	if registry == nil {
+		return nil
+	}
+	defs := registry.Definitions()
+	names := make([]string, 0, len(defs))
+	for _, def := range defs {
+		name := strings.TrimSpace(def.Name)
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // unionAllowedTools merges explicit tools (parent intent, first) with

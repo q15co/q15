@@ -171,6 +171,58 @@ func TestToolRegistrySeparatesPolicyRejectionFromUnknownTool(t *testing.T) {
 	}
 }
 
+// TestToolRegistryPolicyRejectionDoesNotAdvertiseUnregisteredTools is the
+// message half of #439: a requested name with no registered tool is not
+// callable, so a policy rejection must not list it among the allowed tools.
+func TestToolRegistryPolicyRejectionDoesNotAdvertiseUnregisteredTools(t *testing.T) {
+	reg, err := NewToolRegistry(
+		&testTool{def: ToolDefinition{Name: "exec"}},
+		&testTool{def: ToolDefinition{Name: "read_file"}},
+	)
+	if err != nil {
+		t.Fatalf("NewToolRegistry() error = %v", err)
+	}
+
+	// "bogus" is requested in the allowlist but has no registered tool, so
+	// the filtered registry exposes only "exec" as callable.
+	filtered := FilterToolRegistry(reg, []string{"exec", "bogus"})
+
+	_, err = filtered.Run(context.Background(), ToolCall{Name: "read_file"})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a policy rejection")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "not allowed in this session") {
+		t.Fatalf("Run() error = %q, want a policy rejection", msg)
+	}
+	// The one allowed-and-registered tool is still named as callable.
+	if !strings.Contains(msg, "allowed: exec") {
+		t.Fatalf("Run() error = %q, want exec listed as allowed", msg)
+	}
+	// The requested-but-unregistered name must not be described as allowed:
+	// it must be absent from the "allowed:" clause regardless of sort order.
+	allowedClause := msg
+	if i := strings.Index(msg, "allowed: "); i >= 0 {
+		allowedClause = msg[i+len("allowed: "):]
+	}
+	if j := strings.IndexAny(allowedClause, ";)"); j >= 0 {
+		allowedClause = allowedClause[:j]
+	}
+	if strings.Contains(allowedClause, "bogus") {
+		t.Fatalf("Run() error = %q, describes the unregistered tool as allowed", msg)
+	}
+	if !strings.Contains(msg, "requested but not registered: bogus") {
+		t.Fatalf("Run() error = %q, want the unregistered request called out", msg)
+	}
+
+	// Dispatch semantics are unchanged: an allowed-but-unregistered name still
+	// reaches the base registry and reports "not registered in this runtime".
+	_, err = filtered.Run(context.Background(), ToolCall{Name: "bogus"})
+	if err == nil || !strings.Contains(err.Error(), "not registered in this runtime") {
+		t.Fatalf("Run(bogus) error = %v, want the not-registered message", err)
+	}
+}
+
 func TestToolRegistryDefinitionsReturnsCopy(t *testing.T) {
 	reg, err := NewToolRegistry(&testTool{def: ToolDefinition{Name: "one", Description: "orig"}})
 	if err != nil {
