@@ -24,14 +24,15 @@ const maxQueueFrames = 2048
 var errContentTooLarge = errors.New("content exceeds envelope budget")
 
 type socketConn struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	queue       chan []byte
-	queuedBytes atomic.Int64
-	keys        *seal.Keys
-	mu          sync.Mutex
-	seen        map[string]struct{}
-	binding     string
+	ctx               context.Context
+	cancel            context.CancelFunc
+	queue             chan []byte
+	queuedBytes       atomic.Int64
+	keys              *seal.Keys
+	mu                sync.Mutex
+	seen              map[string]struct{}
+	binding           string
+	watchingApprovals bool
 }
 
 func (c *socketConn) enqueue(frame protocol.Frame) bool {
@@ -177,7 +178,8 @@ func (s *Endpoint) Channel(
 				continue
 			}
 		}
-		if frame.Type == protocol.Send && !c.unseal(&frame) {
+		if (frame.Type == protocol.Send || frame.Type == protocol.EgressRequest) &&
+			!c.unseal(&frame) {
 			s.socketError(c, "unseal_failed", frame.ID)
 			continue
 		}

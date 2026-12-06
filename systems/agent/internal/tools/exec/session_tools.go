@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/q15co/q15/libs/exec-contract/execpb"
+	"github.com/q15co/q15/libs/proxy-contract/approval"
 	"github.com/q15co/q15/systems/agent/internal/agent"
 	"github.com/q15co/q15/systems/agent/internal/execution"
 	"google.golang.org/grpc/codes"
@@ -132,21 +133,26 @@ func (l *List) Run(ctx context.Context, arguments string) (string, error) {
 
 // Read polls output and state from an existing exec session.
 type Read struct {
-	client execution.Service
+	client              execution.Service
+	getApprovalOutcomes func(context.Context, []string) ([]approval.Outcome, error)
 }
 
 // NewRead constructs an exec_read tool backed by the provided session client.
 func NewRead(client execution.Service) *Read {
-	return &Read{client: client}
+	return &Read{
+		client:              client,
+		getApprovalOutcomes: approval.NewClient(approval.SocketPath).Outcomes,
+	}
 }
 
 // Definition returns the tool schema exposed to the model.
 func (r *Read) Definition() agent.ToolDefinition {
 	return agent.ToolDefinition{
 		Name:        "exec_read",
-		Description: "Read new stdout and stderr from a running exec session without blocking indefinitely",
+		Description: "Read output, state, and egress approval outcomes from an existing exec session",
 		PromptGuidance: []string{
 			"Use to poll output from running sessions returned by exec.",
+			"After the user resolves a proxy hold, read the original session for the delivery receipt. The receipt may include the upstream HTTP status. Reading it does not rerun the command.",
 			"Pass the previous Next-Event-Index value as after_event_index to avoid rereading old output.",
 			"Call again when the session is still running and you need more output.",
 			"Use streams to read stdout, stderr, or both when one stream is too noisy.",
@@ -239,6 +245,7 @@ func (r *Read) Run(ctx context.Context, arguments string) (string, error) {
 	return formatSessionToolResult(sessionToolResult{
 		SessionID:           sessionID,
 		Session:             snapshot.GetSession(),
+		ApprovalOutcomes:    r.approvalOutcomes(ctx, snapshot.GetSession()),
 		IncludeStillRunning: true,
 		StillRunning:        !isTerminalSession(snapshot.GetSession()),
 		IncludeEventCursor:  true,
@@ -628,8 +635,9 @@ func (s streamSelection) includeStderr() bool {
 }
 
 type sessionToolResult struct {
-	SessionID string
-	Session   *execpb.Session
+	SessionID        string
+	Session          *execpb.Session
+	ApprovalOutcomes map[string]approval.Outcome
 
 	IncludeTimedOut bool
 	TimedOut        bool
@@ -917,6 +925,10 @@ func formatSessionToolResult(result sessionToolResult) string {
 			lines = append(lines, "Termination-Reason: "+reason)
 		}
 		for _, refusal := range session.GetProxyRefusals() {
+			if id := refusal.GetApprovalId(); id != "" {
+				lines = append(lines, formatApprovalOutcome(refusal, result.ApprovalOutcomes))
+				continue
+			}
 			lines = append(lines, fmt.Sprintf(
 				"Proxy refusal (%s): q15-proxy blocked %s because it matched egress deny rule %q. "+
 					"The policy permits unmatched destinations. To permit this destination, narrow or remove the matching deny rule.",

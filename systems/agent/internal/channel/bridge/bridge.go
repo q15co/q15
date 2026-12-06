@@ -14,6 +14,7 @@ import (
 
 	"github.com/q15co/q15/libs/chat-contract/browser"
 	"github.com/q15co/q15/libs/chat-contract/chatpb"
+	"github.com/q15co/q15/libs/proxy-contract/approval"
 	"github.com/q15co/q15/systems/agent/internal/media"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -56,7 +57,10 @@ type Service struct {
 // and runtime-owned media store.
 func NewService(lister TurnLister, sessions *AgentEndpoint, mediaStore media.Store) *Service {
 	s := &Service{lister: lister, sessions: sessions, media: mediaStore}
-	s.browser = browser.NewLocal(s)
+	client := approval.NewClient(approval.SocketPath)
+	s.browser = browser.NewLocal(s).
+		WithEgress(egressHandler(client)).
+		WithEgressUnread(client.WatchUnread)
 	return s
 }
 

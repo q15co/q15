@@ -24,7 +24,8 @@ func (h *refusalHistory) record(trace string, refusal *proxypb.Refusal) {
 	defer h.mu.Unlock()
 	for _, entry := range h.entries {
 		if entry.trace == trace && entry.refusal.GetDestination() == refusal.GetDestination() &&
-			entry.refusal.GetCode() == refusal.GetCode() && entry.refusal.GetRule() == refusal.GetRule() {
+			entry.refusal.GetCode() == refusal.GetCode() && entry.refusal.GetRule() == refusal.GetRule() &&
+			entry.refusal.GetApprovalId() == refusal.GetApprovalId() {
 			return
 		}
 	}

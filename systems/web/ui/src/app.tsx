@@ -1,14 +1,25 @@
 import { clsx } from "clsx";
-import { MessageSquare, Moon, Sun, Menu, X, Download, WifiOff, CircleAlert } from "lucide-react";
+import {
+  MessageSquare,
+  Moon,
+  Sun,
+  Menu,
+  X,
+  Download,
+  WifiOff,
+  CircleAlert,
+  ShieldAlert,
+} from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as motion from "motion/react-m";
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 import type { ChatStore } from "./application/chat-store";
 
 import { Brand } from "./components/brand";
 import { Composer } from "./components/composer";
+import { EgressApproval } from "./components/egress-approval";
 import { MediaContext } from "./components/media-context";
 import { Transcript } from "./components/transcript";
 import { Button } from "./components/ui/button";
@@ -45,6 +56,8 @@ export function App({
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [theme, setTheme] = useState(initialTheme);
   const [menu, setMenu] = useState(false);
+  const [egressOpen, setEgressOpen] = useState(false);
+  const workspaceTitle = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState(shareNotice ?? null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [install, setInstall] = useState<InstallEvent | null>(null);
@@ -76,12 +89,16 @@ export function App({
       window.removeEventListener("beforeinstallprompt", onInstall);
     };
   }, [store]);
+  useLayoutEffect(() => {
+    if (egressOpen) workspaceTitle.current?.focus();
+  }, [egressOpen]);
   const connected = state.connection === "connected";
+  const unreadApprovals = state.egressUnread ?? 0;
   const unauthorized = state.connection === "unauthorized";
   return (
     <div className={styles.appShell}>
-      <a className={styles.skipLink} href="#message-input">
-        Skip to message input
+      <a className={styles.skipLink} href={egressOpen ? "#workspace-title" : "#message-input"}>
+        {egressOpen ? "Skip to approvals" : "Skip to message input"}
       </a>
       <AnimatePresence initial={false}>
         {menu && (
@@ -98,7 +115,7 @@ export function App({
       </AnimatePresence>
       <aside
         className={clsx(styles.sidebar, menu && styles.sidebarOpen)}
-        aria-label="Chat navigation"
+        aria-label="Workspace navigation"
       >
         <a className={styles.brand} href="/">
           <Brand lockup />
@@ -115,14 +132,45 @@ export function App({
         <div className={styles.sidebarSection}>
           <span className={styles.sidebarLabel}>WORKSPACE</span>
           <a
-            className={styles.navItem + " " + styles.navActive}
+            className={clsx(styles.navItem, !egressOpen && styles.navActive)}
             href="#message-input"
-            onClick={() => setMenu(false)}
+            aria-current={egressOpen ? undefined : "page"}
+            onClick={() => {
+              if (egressOpen) {
+                setEgressOpen(false);
+                store.closeEgress();
+              }
+              setMenu(false);
+            }}
           >
             <MessageSquare size={17} />
             <span>Chat</span>
-            <span className={styles.navDot} />
+            {!egressOpen && <span className={styles.navDot} />}
           </a>
+          {!preview && (
+            <button
+              type="button"
+              className={clsx(styles.navItem, egressOpen && styles.navActive)}
+              aria-current={egressOpen ? "page" : undefined}
+              aria-label={unreadApprovals > 0 ? `Approvals, ${unreadApprovals} unread` : undefined}
+              disabled={!connected}
+              onClick={() => {
+                setEgressOpen(true);
+                setMenu(false);
+                store.egress({ action: "view" });
+              }}
+            >
+              <ShieldAlert size={17} />
+              <span>Approvals</span>
+              {unreadApprovals > 0 ? (
+                <span className={styles.unreadBadge} aria-hidden="true">
+                  {unreadApprovals}
+                </span>
+              ) : (
+                egressOpen && <span className={styles.navDot} />
+              )}
+            </button>
+          )}
         </div>
         <div className={styles.sidebarFooter}>
           <span className={styles.connectionStatus}>
@@ -170,9 +218,11 @@ export function App({
               <Menu />
             </Button>
             <span className={styles.topbarIcon}>
-              <MessageSquare size={17} />
+              {egressOpen ? <ShieldAlert size={17} /> : <MessageSquare size={17} />}
             </span>
-            <span>Chat</span>
+            <h1 id="workspace-title" tabIndex={-1} ref={workspaceTitle}>
+              {egressOpen ? "Approvals" : "Chat"}
+            </h1>
           </div>
           <div className={styles.topbarRight}>
             {logoutError !== null && <span role="alert">{logoutError}</span>}
@@ -214,34 +264,42 @@ export function App({
             )}
           </output>
         )}
-        {(state.notice !== null || state.error !== null || notice !== null) && (
-          <div
-            className={clsx(styles.noticeBanner, state.error !== null && styles.errorBanner)}
-            role={state.error === null ? "status" : "alert"}
-          >
-            <CircleAlert size={15} />
-            <span>{state.error ?? notice ?? state.notice}</span>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Dismiss notice"
-              onClick={() => {
-                setNotice(null);
-                store.dismiss();
-              }}
-            >
-              <X />
-            </Button>
-          </div>
+        {egressOpen && !unauthorized && (
+          <EgressApproval
+            result={state.egress ?? null}
+            submit={(request) => store.egress(request)}
+          />
         )}
-        <MediaContext value={store.media}>
-          <Transcript state={state} store={store} />
-        </MediaContext>
-        <Composer
-          state={state}
-          store={store}
-          {...(collectShares === undefined ? {} : { collectShares })}
-        />
+        <div className={styles.chatWorkspace} hidden={egressOpen}>
+          {(state.notice !== null || state.error !== null || notice !== null) && (
+            <div
+              className={clsx(styles.noticeBanner, state.error !== null && styles.errorBanner)}
+              role={state.error === null ? "status" : "alert"}
+            >
+              <CircleAlert size={15} />
+              <span>{state.error ?? notice ?? state.notice}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Dismiss notice"
+                onClick={() => {
+                  setNotice(null);
+                  store.dismiss();
+                }}
+              >
+                <X />
+              </Button>
+            </div>
+          )}
+          <MediaContext value={store.media}>
+            <Transcript state={state} store={store} />
+          </MediaContext>
+          <Composer
+            state={state}
+            store={store}
+            {...(collectShares === undefined ? {} : { collectShares })}
+          />
+        </div>
       </main>
     </div>
   );

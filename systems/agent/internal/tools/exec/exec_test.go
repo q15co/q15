@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/q15co/q15/libs/exec-contract/execpb"
+	"github.com/q15co/q15/libs/proxy-contract/approval"
 	"github.com/q15co/q15/systems/agent/internal/execution"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -831,6 +833,45 @@ func TestExecListRunHandlesNoSessions(t *testing.T) {
 	}
 	if out != "Sessions: 0 total, 0 shown" {
 		t.Fatalf("output = %q, want Sessions: 0 total, 0 shown", out)
+	}
+}
+
+func TestExecReadReportsApprovalReceiptForFinishedSession(t *testing.T) {
+	const id = "reported-hold"
+	client := &fakeExecClient{
+		getResp: &execpb.GetSessionResponse{
+			Session: &execpb.Session{
+				SessionId: "sess-42", State: execpb.SessionState_SESSION_STATE_EXITED,
+				ProxyRefusals: []*execpb.ProxyRefusal{
+					{Destination: "tickets.example:443", Code: "decision_hold", ApprovalId: id},
+					{
+						Destination: "denied.example:443",
+						Code:        "destination_denied",
+						Rule:        "test-deny",
+					},
+				},
+			},
+		},
+	}
+	tool := NewRead(client)
+	var lookups int
+	tool.getApprovalOutcomes = func(_ context.Context, ids []string) ([]approval.Outcome, error) {
+		lookups++
+		if !slices.Equal(ids, []string{id}) {
+			t.Fatalf("approval lookup IDs = %v", ids)
+		}
+		if lookups == 1 {
+			return []approval.Outcome{{ID: id, Status: "pending"}}, nil
+		}
+		return []approval.Outcome{{ID: id, Status: "sent", UpstreamStatus: 201}}, nil
+	}
+	for _, want := range []string{"The user can review it under Approvals", "The destination returned HTTP 201"} {
+		out, err := tool.Run(t.Context(), `{"session_id":"sess-42","after_event_index":2}`)
+		if err != nil || !strings.Contains(out, want) || !strings.Contains(out, "test-deny") ||
+			!strings.Contains(out, id) ||
+			client.startReq != nil {
+			t.Fatalf("read result = %q, err = %v, want %q without a new command", out, err, want)
+		}
 	}
 }
 

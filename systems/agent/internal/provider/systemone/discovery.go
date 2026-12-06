@@ -1,3 +1,4 @@
+// Package systemone discovers decision models on System One compatible providers.
 package systemone
 
 import (
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	decisionhttp "github.com/q15co/q15/libs/decision/systemone"
 	"github.com/q15co/q15/systems/agent/internal/modelcatalog"
 )
 
@@ -16,6 +18,9 @@ type RosterClient struct{ http *http.Client }
 
 // NewRosterClient constructs a discovery adapter for System One compatible providers.
 func NewRosterClient(httpClient *http.Client) *RosterClient {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 120 * time.Second}
+	}
 	return &RosterClient{http: httpClient}
 }
 
@@ -24,8 +29,7 @@ func (r *RosterClient) Discover(
 	ctx context.Context,
 	provider modelcatalog.Provider,
 ) ([]modelcatalog.Model, error) {
-	client, err := NewClient(provider.BaseURL, provider.APIKey, "", r.http)
-	if err != nil {
+	if _, err := decisionhttp.Endpoint(provider.BaseURL, ""); err != nil {
 		return nil, err
 	}
 	endpoint := strings.TrimRight(strings.TrimSpace(provider.BaseURL), "/") + "/models"
@@ -33,10 +37,10 @@ func (r *RosterClient) Discover(
 	if err != nil {
 		return nil, fmt.Errorf("systemone /models: create request: %w", err)
 	}
-	if client.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+client.apiKey)
+	if apiKey := strings.TrimSpace(provider.APIKey); apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	resp, err := client.http.Do(req)
+	resp, err := r.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("systemone /models: %w", err)
 	}

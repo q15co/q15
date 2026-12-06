@@ -48,6 +48,24 @@
   font-size: var(--font-sm);
   font-weight: 500;
 }
+.sidebarSection button.navItem {
+  width: 100%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.sidebarSection button.navItem:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.sidebarSection button.navActive {
+  background: var(--surface);
+  color: var(--foreground);
+  border-color: var(--hairline);
+}
+
 .navItem > svg {
   flex: none;
 }
@@ -67,6 +85,20 @@
   height: 6px;
   border-radius: var(--radius-full);
   background: var(--primary);
+}
+.unreadBadge {
+  flex: none;
+  margin-inline-start: auto;
+  min-inline-size: 1.25rem;
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  line-height: 1.25rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .sidebarFooter {
   display: flex;
@@ -123,6 +155,14 @@
   gap: var(--space-3);
   font-size: var(--font-sm);
 }
+.topbarTitle h1 {
+  font: inherit;
+  margin: 0;
+}
+.chatWorkspace:not([hidden]) {
+  display: contents;
+}
+
 .topbarIcon {
   color: var(--muted-foreground);
 }

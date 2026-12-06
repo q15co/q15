@@ -2,6 +2,10 @@ schema_version: 3
 
 egress:
   markers_file: /etc/q15/proxy/markers.txt
+  allow_reads:
+    - name: nix_cache_read
+      host: cache.nixos.org
+      match_path: '/(nix-cache-info|[0-9abcdfghijklmnpqrsvwxyz]{32}\.narinfo|nar/[0-9abcdfghijklmnpqrsvwxyz]{52}\.nar(\.(xz|zst|bz2|gz))?)'
 
 proxy:
   no_proxy:

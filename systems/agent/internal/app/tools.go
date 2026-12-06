@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/q15co/q15/libs/decision"
 	"github.com/q15co/q15/systems/agent/internal/agent"
 	"github.com/q15co/q15/systems/agent/internal/config"
-	"github.com/q15co/q15/systems/agent/internal/decision"
 	"github.com/q15co/q15/systems/agent/internal/embed"
 	"github.com/q15co/q15/systems/agent/internal/execution"
 	"github.com/q15co/q15/systems/agent/internal/fileops"

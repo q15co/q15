@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/q15co/q15/libs/proxy-contract/approval"
+	"github.com/q15co/q15/libs/proxy-contract/policy"
 	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 	"github.com/q15co/q15/systems/proxy/internal/config"
 	"github.com/q15co/q15/systems/proxy/internal/proxy"
@@ -47,19 +49,28 @@ func validateArgs(args []string) error {
 
 // Serve starts the proxy data plane and admin control plane.
 func Serve(ctx context.Context, runtime config.Runtime) error {
+	var reviewer proxy.Reviewer
+	if review := runtime.Egress.Decision; review != nil {
+		var err error
+		reviewer, err = proxy.NewOllamaReviewer(review.Model, runtime.DecisionAPIKey)
+		if err != nil {
+			return fmt.Errorf("configure egress review: %w", err)
+		}
+	}
 	dataPlane, err := proxy.Start(ctx, proxy.Config{
 		ListenAddr:   runtime.ProxyListen,
 		StateDir:     runtime.StateDir,
 		SecretValues: runtime.SecretValues,
 		Rules:        toProxyRules(runtime.Rules),
 		Egress:       runtime.Egress,
+		Reviewer:     reviewer,
 	})
 	if err != nil {
 		return err
 	}
 
 	var takeRefusals func(string) []*proxypb.Refusal
-	if len(runtime.Egress.Deny) > 0 {
+	if len(runtime.Egress.Deny) > 0 || runtime.Egress.Decision != nil {
 		takeRefusals = dataPlane.TakeRefusals
 	}
 	adminAPI, err := service.NewGRPCServer(service.RuntimeInfo{
@@ -95,7 +106,22 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 	server := grpc.NewServer()
 	adminAPI.Register(server)
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
+	if runtime.Egress.Decision != nil && runtime.Egress.Decision.Mode == policy.DecisionEnforce {
+		closeApproval, err := startApprovalSocket(
+			ctx,
+			approval.SocketPath,
+			dataPlane.EgressApproval,
+			dataPlane.ApprovalOutcomes,
+			dataPlane.WatchApprovalUnread,
+			errCh,
+		)
+		if err != nil {
+			_ = dataPlane.Stop(ctx)
+			return fmt.Errorf("start egress approval socket: %w", err)
+		}
+		defer closeApproval()
+	}
 	go func() {
 		errCh <- server.Serve(listener)
 	}()

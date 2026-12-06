@@ -20,10 +20,20 @@ type localBackend struct{ service chatpb.ChatServiceServer }
 
 // NewLocal calls the agent service in process. Plaintext never traverses the
 // bridge socket on the browser path.
-func NewLocal(
-	service chatpb.ChatServiceServer,
-) *Endpoint {
+func NewLocal(service chatpb.ChatServiceServer) *Endpoint {
 	return newEndpoint(localBackend{service})
+}
+
+// WithEgress configures the approval handler before serving browser connections.
+func (s *Endpoint) WithEgress(handler func(context.Context, string, string) any) *Endpoint {
+	s.egress = handler
+	return s
+}
+
+// WithEgressUnread configures the approval count stream before serving browser connections.
+func (s *Endpoint) WithEgressUnread(watch func(context.Context, func(int) bool) error) *Endpoint {
+	s.egressUnread = watch
+	return s
 }
 
 func (b localBackend) OpenSession(

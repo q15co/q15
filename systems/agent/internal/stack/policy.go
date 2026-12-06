@@ -22,7 +22,9 @@ func (p Profile) ProxyPolicy() (policy.Config, error) {
 
 	cfg := policy.Config{
 		SchemaVersion: policy.SchemaVersion,
-		Egress:        &policy.Egress{},
+		Egress: &policy.Egress{
+			AllowReads: []policy.ReadAllowRule{policy.NixCacheReadRule()},
+		},
 		Proxy: policy.Proxy{
 			NoProxy: []string{
 				"localhost",

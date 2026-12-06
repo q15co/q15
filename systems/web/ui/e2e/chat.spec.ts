@@ -80,8 +80,16 @@ async function backend(
   onSend?: (send: (value: Frame, damage?: boolean) => void) => void,
   paginate = false,
   sealers = new Map<string, TestSealer>(),
+  unreadApprovals = 0,
 ) {
   const requests: ClientFrame[] = [];
+  const pending = Array.from({ length: unreadApprovals }, (_, i) => ({
+    id: `Q15FIXTUREAPPROVALREQUEST${i}`,
+    method: "POST",
+    destination: "tickets.example.test:38081",
+    risks: i === 0 ? ["sensitive_disclosure", "credential_exposure"] : ["reputational_risk"],
+    expires_at: "2026-03-14T11:00:00Z",
+  }));
   await page.route("**/api/turns?**", (route) => {
     const before = new URL(route.request().url()).searchParams.get("after_seq");
     const response =
@@ -158,6 +166,31 @@ async function backend(
             JSON.stringify(frame("turn.start", { turn: "31", msg: { turn: "31", ordinal: -1 } })),
           );
         if (!queued) onSend?.(send);
+      }
+      if (request.type === "egress.request" && request.payload.action === "watch")
+        send(frame("egress.unread", { count: unreadApprovals }));
+      if (request.type === "egress.request" && request.payload.action === "view") {
+        send(frame("egress.result", { status: "pending", pending }, request.id));
+        send(frame("egress.unread", { count: 0 }));
+      }
+      if (request.type === "egress.request" && request.payload.action === "inspect") {
+        const id = request.payload.id;
+        const entry = required(pending.find((item) => item.id === id));
+        send(
+          frame(
+            "egress.result",
+            {
+              status: "details",
+              details: {
+                entry,
+                url: "https://tickets.example.test:38081/issues",
+                headers: ["Content-Type: application/json", "Accept: application/json"],
+                body: '{"title":"Synthetic approval fixture","note":"Review this report before sending."}',
+              },
+            },
+            request.id,
+          ),
+        );
       }
       if (request.type === "msg.abort")
         send(
@@ -273,10 +306,58 @@ test("send, queue, stop, themes, and narrow screens work in a browser", async ({
   await expect(page.locator("html")).toHaveAttribute("data-theme", "latte");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByLabel("Open navigation").click();
-  await expect(page.getByRole("complementary", { name: "Chat navigation" })).toBeInViewport();
+  await expect(page.getByRole("complementary", { name: "Workspace navigation" })).toBeInViewport();
   await page.getByRole("button", { name: "Close navigation", exact: true }).last().click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("sidebar approvals replace chat and preserve the draft on mobile", async ({ page }) => {
+  const requests = await backend(page, emptyHistory, undefined, false, undefined, 2);
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "Message q15" });
+  await input.fill("unfinished draft");
+  const navigation = page.getByRole("complementary", { name: "Workspace navigation" });
+  await page.getByLabel("Open navigation").click();
+  await navigation.getByRole("button", { name: "Approvals, 2 unread" }).click();
+  await expect(page.getByRole("heading", { name: "Approvals", level: 1 })).toBeVisible();
+  await expect(page.getByRole("button", { name: "POST tickets.example.test:38081" })).toHaveCount(
+    2,
+  );
+  const first = page.getByRole("button", { name: "POST tickets.example.test:38081" }).first();
+  await expect(first.getByText("Sensitive disclosure")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: "test-results/approvals-queue-mobile.png" });
+  await first.click();
+  await expect(page.getByRole("heading", { name: "tickets.example.test:38081" })).toBeFocused();
+  await expect(page.getByText(/Synthetic approval fixture/u)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: "test-results/approvals-detail-mobile.png" });
+  await page.getByRole("button", { name: "Back to queue" }).click();
+  await expect(first).toBeFocused();
+  await expect(page.getByRole("button", { name: "POST tickets.example.test:38081" })).toHaveCount(
+    2,
+  );
+  expect(
+    requests.some(
+      (value) =>
+        value.type === "egress.request" && ["approve", "deny"].includes(value.payload.action),
+    ),
+  ).toBe(false);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.screenshot({ path: "test-results/approvals-queue-desktop.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(input).toBeHidden();
+  expect(
+    requests.some((value) => value.type === "egress.request" && value.payload.action === "view"),
+  ).toBe(true);
+  await page.getByLabel("Open navigation").click();
+  await expect(navigation.getByRole("button", { name: "Approvals", exact: true })).toBeVisible();
+  await navigation.getByRole("link", { name: "Chat", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Chat", level: 1 })).toBeVisible();
+  await expect(input).toHaveValue("unfinished draft");
 });
 
 test("installation only appears for an event with an available prompt", async ({ page }) => {
@@ -723,7 +804,9 @@ test("speaker turns use user bubbles and plain agent answers below compact tool 
   await expectBubble();
   await page.setViewportSize({ width: 390, height: 844 });
   await expectBubble();
-  await expect(page.getByRole("complementary", { name: "Chat navigation" })).not.toBeInViewport();
+  await expect(
+    page.getByRole("complementary", { name: "Workspace navigation" }),
+  ).not.toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/activity-mobile.png" });
   await activity.locator(":scope > summary").press("Enter");
@@ -858,7 +941,7 @@ test("enlarged text preserves conversation space, navigation, and keyboard acces
     await answer.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize)),
   ).toBeCloseTo(originalSize * 2);
   await expect(page.getByLabel("Open navigation")).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "Chat navigation" })).toBeHidden();
+  await expect(page.getByRole("complementary", { name: "Workspace navigation" })).toBeHidden();
   const transcript = page.getByLabel("Conversation", { exact: true });
   expect(await transcript.evaluate((node) => node.clientHeight / innerHeight)).toBeGreaterThan(0.4);
   const skip = page.getByRole("link", { name: "Skip to message input" });
@@ -869,7 +952,7 @@ test("enlarged text preserves conversation space, navigation, and keyboard acces
   await expect(page.getByLabel("Message q15")).toBeFocused();
   await page.setViewportSize({ width: 320, height: 844 });
   await page.getByLabel("Open navigation").click();
-  const navigation = page.getByRole("complementary", { name: "Chat navigation" });
+  const navigation = page.getByRole("complementary", { name: "Workspace navigation" });
   await expect(navigation).toBeInViewport();
   expect(await navigation.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await expect(navigation.getByRole("link", { name: "Chat", exact: true })).toBeInViewport();

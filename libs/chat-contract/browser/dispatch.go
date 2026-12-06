@@ -23,7 +23,11 @@ func (s *Endpoint) socketError(c *socketConn, code, ref string) {
 }
 
 func (s *Endpoint) dispatch(c *socketConn, principal, device string, frame protocol.Frame) {
-	ctx, cancel := context.WithTimeout(c.ctx, rpcTimeout)
+	timeout := rpcTimeout
+	if frame.Type == protocol.EgressRequest {
+		timeout = 15 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, timeout)
 	defer cancel()
 	session := s.principalSession(principal)
 	switch frame.Type {
@@ -51,6 +55,25 @@ func (s *Endpoint) dispatch(c *socketConn, principal, device string, frame proto
 		}
 		if err := session.send(ctx, frame.ID, request); err != nil {
 			s.socketError(c, "bridge_unavailable", frame.ID)
+		}
+	case protocol.EgressRequest:
+		var request struct {
+			Action string `json:"action"`
+			ID     string `json:"id"`
+		}
+		if s.egress == nil || !decode(frame.Payload, &request) || len(request.ID) > 64 {
+			s.socketError(c, "invalid_egress_request", frame.ID)
+			return
+		}
+		if request.Action == "watch" {
+			if s.egressUnread != nil && !c.watchingApprovals {
+				c.watchingApprovals = s.start(func() { s.watchEgressUnread(c) })
+			}
+			return
+		}
+		result := s.egress(ctx, request.Action, request.ID)
+		if !c.enqueue(protocol.New(protocol.EgressResult, frame.ID, 0, time.Now(), result)) {
+			c.stop()
 		}
 	case protocol.Abort:
 		var request protocol.AbortRequest

@@ -1,6 +1,6 @@
 import type { Connection } from "../domain/chat";
 import type { ServerFrame } from "../domain/protocol";
-import type { Attachment, Page } from "../generated/protocol";
+import type { Attachment, EgressRequest, Page } from "../generated/protocol";
 
 export type History = (before: string, signal?: AbortSignal) => Promise<Page>;
 export interface TransportEvents {
@@ -12,6 +12,8 @@ export interface Transport {
   start: (events: TransportEvents, cursor: () => string) => void;
   stop: () => void;
   send: (text: string, clientID: string, parts?: readonly Attachment[]) => void;
+  watchApprovals?: () => void;
+  egress?: (request: EgressRequest, ref: string) => void;
   abort: (turn: string) => void;
   sync: (cursor: string) => void;
   presence: (foreground: boolean) => void;

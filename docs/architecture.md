@@ -151,12 +151,12 @@ chat support cannot enter chat dispatch even if it accepts text input. If a mode
 both operations, its identity does not prevent either. An absent decision candidate leaves
 `decision_check` unavailable while chat continues operating.
 
-Decision calls use `decision.Client` at `decision/v1`. In-tree Go adapters are checked by the
-compiler; the version declaration reserves a check for any future adapters loaded at runtime, with
-no plugin loader introduced here. The application resolves only the held decision selection,
-constructs its provider adapter, and injects that port into `decision_check`. The tool owns neither
-selection nor HTTP construction. Clients are keyed by provider connection facts so reloads cannot
-reuse an obsolete connection.
+Decision calls use the shared `libs/decision` contract at `decision/v1`. In-tree Go adapters are
+checked by the compiler; the version declaration reserves a check for any future adapters loaded at
+runtime, with no plugin loader introduced here. The application resolves only the held decision
+selection, constructs its provider adapter, and injects that port into `decision_check`. The tool
+owns neither selection nor HTTP construction. Clients are keyed by provider connection facts so
+reloads cannot reuse an obsolete connection.
 
 One Ollama client implements the chat, streaming, reasoning-streaming, and decision ports. Its
 connection value builds the normalized root, trimmed key, bearer transport, HTTP client, and SDK
@@ -174,6 +174,10 @@ SSH-key authentication for `ollama.com` before calling the transport, so a beare
 client uses an internal authority that the transport replaces with the configured endpoint. This
 keeps API-key access independent of Ollama's local sign-in files. Non-success responses are rejected
 before SDK decoding, and SDK errors are sanitized to avoid exposing response content.
+
+The proxy uses the shared System One HTTP adapter through its own `Reviewer` interface. Proxy policy
+owns model selection, the disclosure question, and the forwarding decision. The HTTP client dials
+its fixed Ollama Cloud endpoint directly, and review runs before credential substitution.
 
 Upstream contracts: [models.dev catalog filtering](https://github.com/anomalyco/models.dev#api),
 [Ollama decision API](https://docs.ollama.com/capabilities/decision), and

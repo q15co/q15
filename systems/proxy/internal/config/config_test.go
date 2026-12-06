@@ -77,6 +77,38 @@ proxy:
 	}
 }
 
+func TestLoadRuntimeFindsSeparateReviewCredential(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "fixture-github")
+	t.Setenv("OLLAMA_API_KEY", "")
+	t.Setenv("OLLAMA_API_KEY_FILE", "")
+	path := filepath.Join(t.TempDir(), "proxy.yaml")
+	if err := os.WriteFile(path, []byte(`egress:
+  decision:
+    model: clef
+    mode: shadow
+proxy:
+  secrets: [github_token]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRuntime(path); err == nil || !strings.Contains(err.Error(), "OLLAMA_API_KEY") {
+		t.Fatalf("missing review credential yielded %v", err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "ollama-key")
+	if err := os.WriteFile(keyPath, []byte("fixture-ollama\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OLLAMA_API_KEY_FILE", keyPath)
+	runtime, err := LoadRuntime(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.DecisionAPIKey != "fixture-ollama" || len(runtime.SecretValues) != 1 ||
+		len(runtime.EnvValues) != 0 {
+		t.Fatal("review credential was not isolated from proxy request substitutions")
+	}
+}
+
 func TestLoadRuntimeRequiresSecretEnv(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/q15co/q15/systems/agent/internal/decision"
+	"github.com/q15co/q15/libs/decision"
 	"github.com/q15co/q15/systems/agent/internal/modelcatalog"
 	decisiontools "github.com/q15co/q15/systems/agent/internal/tools/decision"
 )

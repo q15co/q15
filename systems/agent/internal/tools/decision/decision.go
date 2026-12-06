@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/q15co/q15/libs/decision"
 	"github.com/q15co/q15/systems/agent/internal/agent"
-	"github.com/q15co/q15/systems/agent/internal/decision"
 )
 
 // Check asks the configured decision client one choice question.

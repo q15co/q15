@@ -15,27 +15,30 @@ const Version = 3
 
 // Frame types are shared with the browser's golden fixtures.
 const (
-	Hello     = "hello"
-	Sync      = "sync"
-	Send      = "msg.send"
-	Abort     = "msg.abort"
-	Ack       = "msg.ack"
-	Status    = "msg.status"
-	Presence  = "presence"
-	Ping      = "ping"
-	Ready     = "ready"
-	TurnStart = "turn.start"
-	Delta     = "delta"
-	Snapshot  = "snapshot"
-	Final     = "msg.final"
-	Notice    = "notice"
-	Pong      = "pong"
-	Error     = "error"
-	Key       = "key"
-	History   = "history"
-	MediaPut  = "media.put"
-	MediaGet  = "media.get"
-	MediaDone = "media.done"
+	Hello         = "hello"
+	Sync          = "sync"
+	Send          = "msg.send"
+	Abort         = "msg.abort"
+	Ack           = "msg.ack"
+	Status        = "msg.status"
+	Presence      = "presence"
+	Ping          = "ping"
+	Ready         = "ready"
+	TurnStart     = "turn.start"
+	Delta         = "delta"
+	Snapshot      = "snapshot"
+	Final         = "msg.final"
+	Notice        = "notice"
+	Pong          = "pong"
+	Error         = "error"
+	Key           = "key"
+	History       = "history"
+	MediaPut      = "media.put"
+	MediaGet      = "media.get"
+	MediaDone     = "media.done"
+	EgressRequest = "egress.request"
+	EgressResult  = "egress.result"
+	EgressUnread  = "egress.unread"
 )
 
 // Frame is the common envelope. Int64 cursors are decimal strings so JavaScript
@@ -89,6 +92,11 @@ type MediaFile struct {
 // MediaResult is encrypted with the requesting channel's content key.
 type MediaResult struct {
 	Parts []Attachment `json:"parts"`
+}
+
+// EgressUnreadPayload contains only the number of unviewed pending requests.
+type EgressUnreadPayload struct {
+	Count int `json:"count"`
 }
 
 // AbortRequest names the run rather than accepting a client-chosen session.

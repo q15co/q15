@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/q15co/q15/libs/decision"
 	"github.com/q15co/q15/systems/agent/internal/agent"
 	"github.com/q15co/q15/systems/agent/internal/conversation"
-	"github.com/q15co/q15/systems/agent/internal/decision"
 	q15media "github.com/q15co/q15/systems/agent/internal/media"
 	"github.com/q15co/q15/systems/agent/internal/modelcatalog"
 	"github.com/q15co/q15/systems/agent/internal/modelselection"

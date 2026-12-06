@@ -21,7 +21,7 @@ export const MaxContentStreams = 65536 as const;
 export const RekeyAfter = 65280 as const;
 
 export const PLAINTEXT_FRAME_TYPES = ["hello", "sync", "msg.abort", "msg.ack", "msg.status", "presence", "ping", "ready", "turn.start", "pong", "error", "key"] as const;
-export const FRAME_TYPES = ["hello", "sync", "msg.send", "msg.abort", "msg.ack", "msg.status", "presence", "ping", "ready", "turn.start", "delta", "snapshot", "msg.final", "notice", "pong", "error", "key", "history", "media.put", "media.get", "media.done"] as const;
+export const FRAME_TYPES = ["hello", "sync", "msg.send", "msg.abort", "msg.ack", "msg.status", "presence", "ping", "ready", "turn.start", "delta", "snapshot", "msg.final", "notice", "pong", "error", "key", "history", "media.put", "media.get", "media.done", "egress.request", "egress.result", "egress.unread"] as const;
 
 export interface Frame {
   v: number;
@@ -58,6 +58,10 @@ export interface MediaFile {
 
 export interface MediaResult {
   parts: Attachment[];
+}
+
+export interface EgressUnreadPayload {
+  count: number;
 }
 
 export interface AbortRequest {
@@ -186,4 +190,31 @@ export interface Chunk {
   index: number;
   final: boolean;
   data: string;
+}
+
+export interface EgressRequest {
+  action: string;
+  id?: string;
+}
+
+export interface EgressEntry {
+  id: string;
+  method: string;
+  destination: string;
+  risks: string[];
+  expires_at: string;
+}
+
+export interface EgressDetails {
+  entry: EgressEntry;
+  url: string;
+  headers: string[];
+  body: string;
+}
+
+export interface EgressResult {
+  status: string;
+  pending?: EgressEntry[];
+  details?: EgressDetails;
+  upstream_status?: number;
 }

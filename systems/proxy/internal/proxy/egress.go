@@ -160,7 +160,17 @@ func (s *Server) refuse(
 	return resp
 }
 
-func blockScannedRequest(req *http.Request, state *egressRequest, scan scanResult) *http.Response {
+func blockScannedRequest(
+	req *http.Request,
+	state *egressRequest,
+	target destination,
+	scan scanResult,
+) *http.Response {
+	method := req.Method
+	if scan.location == "method" {
+		method = "[redacted]"
+	}
+	logAccess(req.Context(), method, target, "deny", "", scan.logAttrs()...)
 	state.bodyBlocked = true
 	resp := proxyResponse(
 		req,

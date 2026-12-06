@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/q15co/q15/systems/agent/internal/decision"
-	"github.com/q15co/q15/systems/agent/internal/provider/systemone"
+	"github.com/q15co/q15/libs/decision"
+	"github.com/q15co/q15/libs/decision/systemone"
 )
 
 // NewDecisionClient constructs a System One adapter at the configured provider API root.

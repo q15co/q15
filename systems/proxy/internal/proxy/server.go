@@ -27,6 +27,7 @@ type Config struct {
 	SecretValues map[string]string
 	Rules        []Rule
 	Egress       policy.Egress
+	Reviewer     Reviewer
 }
 
 // Server owns the running MITM proxy and its persisted CA bundle.
@@ -44,7 +45,10 @@ type Server struct {
 	mitmAction    *goproxy.ConnectAction
 	egress        policy.Egress
 	bodyScanner   bodyScanner
+	reviewer      Reviewer
 	refusals      refusalHistory
+	approvals     pendingApprovals
+	forwardProxy  *goproxy.ProxyHttpServer
 }
 
 // Start launches the proxy and shuts it down when ctx is canceled.
@@ -57,6 +61,9 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	egress, err := cfg.Egress.Normalize()
 	if err != nil {
 		return nil, fmt.Errorf("compile egress rules: %w", err)
+	}
+	if (egress.Decision != nil) != (cfg.Reviewer != nil) {
+		return nil, errors.New("egress decision configuration requires a reviewer and vice versa")
 	}
 	bodyScanner, err := newBodyScanner(egress)
 	if err != nil {
@@ -108,6 +115,8 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		secretValues:  maps.Clone(cfg.SecretValues),
 		egress:        egress,
 		bodyScanner:   bodyScanner,
+		reviewer:      cfg.Reviewer,
+		forwardProxy:  proxy,
 		mitmAction: &goproxy.ConnectAction{
 			Action:    goproxy.ConnectMitm,
 			TLSConfig: goproxy.TLSConfigFromCA(&ca.TLSCert),
@@ -157,6 +166,7 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 
 	s.stopOnce.Do(func() {
+		s.approvals.close()
 		s.mu.Lock()
 		server := s.server
 		s.mu.Unlock()
@@ -263,31 +273,63 @@ func (s *Server) handleRequest(
 	if rule := s.denyRule(target); rule != "" {
 		return req, s.refuse(req, state, target, rule)
 	}
+	body, err := s.bodyScanner.bufferBody(req)
+	if err != nil {
+		scan := scanResult{reason: blockUnreadable, location: "body", bodyIncomplete: true}
+		if errors.Is(err, errScanOversize) {
+			scan.reason = blockOversize
+		}
+		return req, blockScannedRequest(req, state, target, scan)
+	}
+	var allowRead string
+	if s.reviewer != nil {
+		allowRead = s.readAllowRule(req, target, body)
+		if allowRead == "" {
+			// Build the model input before request rules can substitute credentials.
+			input := buildDecisionInput(req, target, body)
+			if resp := s.checkReview(req, state, target, input, body); resp != nil {
+				return req, resp
+			}
+		}
+	}
+	scan, resp := s.prepareUpstream(req, state, target, body)
+	if resp != nil {
+		return req, resp
+	}
+	details := scan.logAttrs()
+	if allowRead != "" {
+		req.Header.Set("User-Agent", "q15-proxy")
+		details = append(details, slog.String("review_bypass", allowRead))
+	}
+	logAccess(req.Context(), req.Method, target, "allow", "", details...)
+	ctx.RoundTripper = goproxy.RoundTripperFunc(roundTripUpstream)
+	return req, nil
+}
+
+func (s *Server) prepareUpstream(
+	req *http.Request,
+	state *egressRequest,
+	target destination,
+	body []byte,
+) (scanResult, *http.Response) {
 	for _, rule := range s.compiledRules {
 		if !rule.matchesRequest(req) {
 			continue
 		}
 		if err := rule.apply(req, s.secretValues); err != nil {
 			slog.Warn("proxy mutation failed", "rule", displayRuleName(rule))
-			return req, proxyResponse(
+			return scanResult{}, proxyResponse(
 				req,
 				http.StatusBadGateway,
 				"q15-proxy could not render a request rule\n",
 			)
 		}
 	}
-	scan := s.bodyScanner.scan(req)
+	scan := s.bodyScanner.scan(req, body)
 	if scan.reason != "" {
-		method := req.Method
-		if scan.location == "method" {
-			method = "[redacted]"
-		}
-		logAccess(req.Context(), method, target, "deny", "", scan.logAttrs()...)
-		return req, blockScannedRequest(req, state, scan)
+		return scan, blockScannedRequest(req, state, target, scan)
 	}
-	logAccess(req.Context(), req.Method, target, "allow", "", scan.logAttrs()...)
-	ctx.RoundTripper = goproxy.RoundTripperFunc(roundTripUpstream)
-	return req, nil
+	return scan, nil
 }
 
 func (s *Server) handleResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *http.Response {
