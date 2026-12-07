@@ -10,17 +10,32 @@ import (
 	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
-func TestNixCacheBypassKeepsReviewForOtherRequests(t *testing.T) {
+func TestNixReadBypassKeepsReviewForOtherRequests(t *testing.T) {
 	const base = "https://cache.nixos.org"
 	const info = "/nix-cache-info"
+	const registry = "https://channels.nixos.org/flake-registry.json"
+	const channel = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst"
+	const release = "https://releases.nixos.org/nixpkgs/nixpkgs-27.05pre1234567.012345abcdef/nixexprs.tar.zst"
 	for _, tt := range []struct {
-		name, method, url, key, value, body string
-		bypass, deny, absent, unsupported   bool
+		name, method, url, key, value, body   string
+		bypass, deny, configured, unsupported bool
 	}{
 		{name: "cache info", method: "GET", url: base + info, key: "User-Agent", value: "curl/8.14.1 Nix/2.30.0", bypass: true},
-		{name: "no allow rule", method: "GET", url: base + info, absent: true},
+		{name: "configured read", method: "GET", url: "https://mirror.example/public.json", configured: true, bypass: true},
 		{name: "narinfo", method: "HEAD", url: base + "/" + strings.Repeat("a", 32) + ".narinfo", bypass: true},
 		{name: "nar", method: "GET", url: base + "/nar/" + strings.Repeat("1", 52) + ".nar.xz", bypass: true},
+		{name: "public registry", method: "GET", url: registry, bypass: true},
+		{name: "cached registry", method: "GET", url: registry, key: "If-None-Match", value: `"fixture-etag"`, bypass: true},
+		{name: "channel tarball", method: "GET", url: channel, bypass: true},
+		{name: "cached channel tarball", method: "GET", url: channel, key: "If-None-Match", value: `"fixture-etag"`, bypass: true},
+		{name: "release tarball", method: "GET", url: release, bypass: true},
+		{name: "cached release tarball", method: "GET", url: release, key: "If-None-Match", value: `"fixture-etag"`, bypass: true},
+		{name: "release with query", method: "GET", url: release + "?source=example"},
+		{name: "another release artifact", method: "GET", url: strings.TrimSuffix(release, "nixexprs.tar.zst") + "other.tar.zst"},
+		{name: "authenticated channel tarball", method: "GET", url: channel, key: "Authorization", value: "Bearer example", unsupported: true},
+		{name: "registry with query", method: "GET", url: registry + "?source=example"},
+		{name: "another channels resource", method: "GET", url: "https://channels.nixos.org/help.json", key: "If-None-Match", value: `"fixture-etag"`, unsupported: true},
+		{name: "authenticated registry", method: "GET", url: registry, key: "Authorization", value: "Bearer example", unsupported: true},
 		{name: "query", method: "GET", url: base + info + "?data=notes"},
 		{name: "explicit empty query", method: "GET", url: base + info + "?"},
 		{name: "other path", method: "GET", url: base + "/notes.narinfo"},
@@ -39,8 +54,10 @@ func TestNixCacheBypassKeepsReviewForOtherRequests(t *testing.T) {
 			cfg := policy.Egress{
 				Decision: &policy.Decision{Mode: policy.DecisionEnforce, Model: "review-test"},
 			}
-			if !tt.absent {
-				cfg.AllowReads = []policy.ReadAllowRule{policy.NixCacheReadRule()}
+			if tt.configured {
+				cfg.AllowReads = []policy.ReadAllowRule{
+					{Name: "public_read", Host: "mirror.example", MatchPath: `/public\.json`},
+				}
 			}
 			if tt.deny {
 				cfg.Deny = []policy.DenyRule{
@@ -75,6 +92,9 @@ func TestNixCacheBypassKeepsReviewForOtherRequests(t *testing.T) {
 			case tt.bypass:
 				if calls != 0 || resp != nil || req.UserAgent() != "q15-proxy" {
 					t.Fatalf("cache read did not bypass safely: calls=%d, response=%v", calls, resp)
+				}
+				if len(req.Header.Values("If-None-Match")) != 0 {
+					t.Fatal("bypassed request retained a client-supplied cache validator")
 				}
 			case tt.deny:
 				if calls != 0 || resp == nil || resp.Header.Get(refusalHeader) == "" {

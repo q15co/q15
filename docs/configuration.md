@@ -476,18 +476,21 @@ The reviewer asks four questions and applies the Clef calibration cutoffs for se
 (0.3159). A score at or above any cutoff holds the request. These cutoffs were fitted to synthetic
 examples. Shadow results on your own traffic are useful for assessing the rate of false holds.
 
-An `egress.allow_reads` rule names one exact host and a regular expression that matches the full
-escaped URL path. It applies to bodyless HTTPS `GET` and `HEAD` on port 443. The shipped Compose and
-starter policies cover `nix-cache-info`, hash-named `.narinfo` metadata, and hash-named NARs on
-`cache.nixos.org`. Query strings, extra headers, authentication, and matching request mutation rules
-keep the request on the normal review path. The proxy uses a fixed user agent for bypassed reads.
-Destination and marker checks still apply. The proxy logs the matched rule name as `review_bypass`.
+The proxy has built-in read rules for `nix-cache-info`, hash-named `.narinfo` metadata, and
+hash-named NARs on `cache.nixos.org`, the public flake registry, and the `nixpkgs-unstable` channel
+tarball and its versioned `releases.nixos.org` destination. Additional `egress.allow_reads` rules
+name an exact host and a regular expression matching the full escaped URL path. These rules apply to
+bodyless HTTPS `GET` and `HEAD` on port 443. The proxy drops `If-None-Match` and uses a fixed user
+agent for bypassed reads. Query strings, other unsupported headers, authentication, and matching
+request mutation rules keep the request on the normal review path. Destination and marker checks
+still apply. The proxy logs the matched rule name as `review_bypass`.
 
 In `enforce` mode the proxy requires the HTTP `Host` to match the reviewed destination and accepts
 GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. It supplies a fixed user agent and forwards a
 bounded set of supported headers and values. The same checks apply when forwarding an approved
 request. Unsupported metadata returns HTTP 403 with `decision_incomplete` and a reason. In `shadow`
 mode the proxy logs these decisions and uses the existing deterministic forwarding policy.
+Enforcement drops unmanaged `Time-Zone` headers before forwarding.
 
 A matched credential rule can supply an entire header through `set_header` or `set_basic_auth`. For
 `proxy.env` and `replace_placeholder`, use an optional `header` binding to match the full header
@@ -563,9 +566,6 @@ proxy:
         - github-api
       in:
         - header
-      header:
-        name: Authorization
-        value: 'Bearer {placeholder}'
 ```
 
 Proxy secret aliases resolve from either the uppercased alias env var or its `_FILE` companion.

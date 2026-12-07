@@ -284,7 +284,9 @@ func (s *Server) handleRequest(
 	var allowRead string
 	if s.reviewer != nil {
 		allowRead = s.readAllowRule(req, target, body)
-		if allowRead == "" {
+		if allowRead != "" {
+			req.Header.Del("If-None-Match")
+		} else {
 			// Build the model input before request rules can substitute credentials.
 			rules := s.matchingRules(req)
 			input := ReviewInput{}

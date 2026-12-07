@@ -67,15 +67,6 @@ func (r ReadAllowRule) MatchesPath(path string) bool {
 	return match != nil && match[0] == 0 && match[1] == len(path)
 }
 
-// NixCacheReadRule is the shipped rule for official binary cache reads.
-func NixCacheReadRule() ReadAllowRule {
-	return ReadAllowRule{
-		Name:      "nix_cache_read",
-		Host:      "cache.nixos.org",
-		MatchPath: `/(nix-cache-info|[0-9abcdfghijklmnpqrsvwxyz]{32}\.narinfo|nar/[0-9abcdfghijklmnpqrsvwxyz]{52}\.nar(\.(xz|zst|bz2|gz))?)`,
-	}
-}
-
 var (
 	egressNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 	dnsLabelRE   = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$`)

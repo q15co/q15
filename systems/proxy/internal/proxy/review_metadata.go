@@ -10,6 +10,12 @@ import (
 	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
+// An empty default drops the unmanaged header before forwarding.
+var reviewClientHeaderDefaults = map[string]string{
+	"Time-Zone":  "",
+	"User-Agent": "q15-proxy",
+}
+
 func (s *Server) enforcesReview() bool {
 	return s.egress.Decision != nil && s.egress.Decision.Mode == policy.DecisionEnforce
 }
@@ -92,8 +98,11 @@ func reviewManagedHeader(name string, values []string, rules []compiledRule) boo
 }
 
 func reviewTransportHeader(req *http.Request, name string, values []string) bool {
+	if _, replacesClientValue := reviewClientHeaderDefaults[name]; replacesClientValue {
+		return true
+	}
 	switch name {
-	case "User-Agent", "Accept-Encoding", "Connection", "Proxy-Connection", "Proxy-Authenticate",
+	case "Accept-Encoding", "Connection", "Proxy-Connection", "Proxy-Authenticate",
 		"Proxy-Authorization":
 		return true
 	}
@@ -153,8 +162,15 @@ func prepareReviewedMetadata(req *http.Request, target destination, rules []comp
 	} {
 		req.Header.Del(name)
 	}
-	if !reviewManagedHeader("User-Agent", req.Header.Values("User-Agent"), rules) {
-		req.Header.Set("User-Agent", "q15-proxy")
+	for name, value := range reviewClientHeaderDefaults {
+		if reviewManagedHeader(name, req.Header.Values(name), rules) {
+			continue
+		}
+		if value == "" {
+			req.Header.Del(name)
+		} else {
+			req.Header.Set(name, value)
+		}
 	}
 	if contentType := req.Header.Get("Content-Type"); contentType != "" {
 		mediaType, params, _ := mime.ParseMediaType(contentType)
