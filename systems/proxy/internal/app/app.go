@@ -202,6 +202,7 @@ func clonePlaceholderReplacements(
 			Placeholder: value.Placeholder,
 			Secret:      value.Secret,
 			In:          append([]string(nil), value.In...),
+			Header:      value.Header,
 		})
 	}
 	return out

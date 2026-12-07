@@ -77,10 +77,11 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 		payload         = "body-secret café"
 		query           = "query-secret"
 		originalQuery   = query + placeholder
-		cookie          = "cookie-secret"
+		cookie          = "session=managed-cookie"
 		authPlaceholder = "authorization-placeholder"
 		authSecret      = "injected-authorization-value"
-		apiKey          = "api-key-secret"
+		apiPlaceholder  = "client-api-placeholder"
+		apiKey          = "managed-api-key"
 		incomingPath    = "/" + pathSecret + "/" + placeholder + ".narinfo"
 		rewritten       = "/" + pathSecret + "/" + secret + ".narinfo"
 	)
@@ -104,28 +105,35 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 		},
 		Reviewer: reviewerFunc(func(_ context.Context, input ReviewInput) (ReviewResult, error) {
 			reviews.Add(1)
-			if input.Host != host || input.Port != port || input.Path != incomingPath ||
-				input.Query.Get("token") != originalQuery || input.BodyText != payload {
+			if input.Host != host || input.Port != port ||
+				input.Path != "/"+pathSecret+"/[managed credential].narinfo" ||
+				input.Query.Get(
+					"token",
+				) != query+"[managed credential]" || input.BodyText != payload {
 				t.Error("reviewer did not receive the request before credential injection")
 			}
 			encoded, err := json.Marshal(input)
 			if err != nil {
 				return ReviewResult{}, err
 			}
-			for _, value := range []string{secret, cookie, authPlaceholder, authSecret, apiKey} {
+			for _, value := range []string{placeholder, secret, cookie, authPlaceholder, authSecret, apiPlaceholder, apiKey} {
 				if strings.Contains(string(encoded), value) {
 					t.Error("decision input includes a proxy credential or request header value")
 				}
 			}
 			return ReviewResult{Recommendation: ReviewAllow}, nil
 		}),
-		SecretValues: map[string]string{"path": secret, "auth": authSecret},
+		SecretValues: map[string]string{"path": secret, "auth": authSecret, "api": apiKey},
 		Rules: []Rule{{
 			MatchHosts: []string{host},
+			SetHeader:  map[string]string{"Cookie": cookie},
 			ReplacePlaceholder: []PlaceholderReplacement{{
 				Placeholder: placeholder, Secret: "path", In: []string{"path", "query"},
 			}, {
 				Placeholder: authPlaceholder, Secret: "auth", In: []string{"header"},
+			}, {
+				Placeholder: apiPlaceholder, Secret: "api", In: []string{"header"},
+				Header: &policy.ProxyCredentialHeader{Name: "X-Api-Key", Value: "{placeholder}"},
 			}},
 		}},
 	})
@@ -137,9 +145,8 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 	req := newScanRequest(
 		t, upstream.URL+incomingPath+"?token="+originalQuery, strings.NewReader(payload),
 	)
-	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Authorization", "Bearer "+authPlaceholder)
-	req.Header.Set("X-API-Key", apiKey)
+	req.Header.Set("X-API-Key", apiPlaceholder)
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +156,7 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 		t.Fatalf("upstream response = %s, want 204", resp.Status)
 	}
 	entry := log.take()
-	for _, value := range []string{pathSecret, placeholder, secret, payload, query, cookie, authPlaceholder, authSecret, apiKey} {
+	for _, value := range []string{pathSecret, placeholder, secret, payload, query, cookie, authPlaceholder, authSecret, apiPlaceholder, apiKey} {
 		if strings.Contains(entry, value) {
 			t.Error("egress log includes a request secret")
 		}

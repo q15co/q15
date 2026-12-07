@@ -24,6 +24,8 @@ func (s *Server) reviewRequest(
 	}
 	result, err := s.reviewer.Review(req.Context(), input)
 	switch {
+	case errors.Is(err, errReviewCapacity):
+		return ReviewResult{Recommendation: ReviewUncertain}, "decision_overloaded"
 	case errors.Is(err, context.DeadlineExceeded):
 		return ReviewResult{Recommendation: ReviewUncertain}, "decision_timeout"
 	case err != nil:
@@ -87,11 +89,19 @@ func (s *Server) checkReview(
 	if mode == policy.DecisionShadow || reason == "" {
 		return nil
 	}
+	if reason == "decision_incomplete" {
+		problem := "unsupported_request"
+		if len(input.Omissions) > 0 {
+			problem = input.Omissions[0]
+		}
+		return refuseIncompleteReview(req, state, target, problem)
+	}
 	logAccess(req.Context(), req.Method, target, "deny", "", slog.String("reason", reason))
 	state.bodyBlocked = true
 	status := http.StatusForbidden
 	message := "q15-proxy held the request for egress review.\n"
-	if reason == "decision_unavailable" || reason == "decision_timeout" {
+	if reason == "decision_unavailable" || reason == "decision_timeout" ||
+		reason == "decision_overloaded" {
 		status = http.StatusServiceUnavailable
 		message = "q15-proxy could not obtain an egress review decision.\n"
 	}
@@ -104,6 +114,25 @@ func (s *Server) checkReview(
 		}
 	}
 	resp := proxyResponse(req, status, message)
+	if reason == "decision_overloaded" {
+		resp.Header.Set("Retry-After", "1")
+	}
+	resp.Header.Set(egressBlockHeader, reason)
+	return resp
+}
+
+func refuseIncompleteReview(
+	req *http.Request,
+	state *egressRequest,
+	target destination,
+	problem string,
+) *http.Response {
+	const reason = "decision_incomplete"
+	logAccess(req.Context(), decisionMethod(req.Method), target, "deny", "",
+		slog.String("reason", reason), slog.String("review_problem", problem))
+	state.bodyBlocked = true
+	resp := proxyResponse(req, http.StatusForbidden,
+		"q15-proxy cannot review this request: "+problem+".\n")
 	resp.Header.Set(egressBlockHeader, reason)
 	return resp
 }

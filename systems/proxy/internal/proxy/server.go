@@ -115,7 +115,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		secretValues:  maps.Clone(cfg.SecretValues),
 		egress:        egress,
 		bodyScanner:   bodyScanner,
-		reviewer:      cfg.Reviewer,
+		reviewer:      limitReviews(cfg.Reviewer),
 		forwardProxy:  proxy,
 		mitmAction: &goproxy.ConnectAction{
 			Action:    goproxy.ConnectMitm,
@@ -286,7 +286,14 @@ func (s *Server) handleRequest(
 		allowRead = s.readAllowRule(req, target, body)
 		if allowRead == "" {
 			// Build the model input before request rules can substitute credentials.
-			input := buildDecisionInput(req, target, body)
+			rules := s.matchingRules(req)
+			input := ReviewInput{}
+			if problem := reviewMetadataProblem(req, target, rules); problem != "" {
+				input.Omissions = []string{problem}
+			} else {
+				input = buildDecisionInput(req, target, body)
+				maskReviewCredentials(&input, rules)
+			}
 			if resp := s.checkReview(req, state, target, input, body); resp != nil {
 				return req, resp
 			}
@@ -312,11 +319,21 @@ func (s *Server) prepareUpstream(
 	target destination,
 	body []byte,
 ) (scanResult, *http.Response) {
-	for _, rule := range s.compiledRules {
-		if !rule.matchesRequest(req) {
+	enforce := s.enforcesReview()
+	rules := s.compiledRules
+	if enforce {
+		// Match every rule against the validated destination before any path substitutions.
+		rules = s.matchingRules(req)
+		if problem := reviewMetadataProblem(req, target, rules); problem != "" {
+			return scanResult{}, refuseIncompleteReview(req, state, target, problem)
+		}
+		prepareReviewedMetadata(req, target, rules)
+	}
+	for _, rule := range rules {
+		if !enforce && !rule.matchesRequest(req) {
 			continue
 		}
-		if err := rule.apply(req, s.secretValues); err != nil {
+		if err := rule.apply(req, s.secretValues, enforce); err != nil {
 			slog.Warn("proxy mutation failed", "rule", displayRuleName(rule))
 			return scanResult{}, proxyResponse(
 				req,

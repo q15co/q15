@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -61,10 +62,10 @@ func buildDecisionInput(req *http.Request, target destination, body []byte) Revi
 	if contentType := req.Header.Get("Content-Type"); contentType != "" {
 		if len(contentType) > maxDecisionContentTypeBytes {
 			input.Omissions = append(input.Omissions, "content_type_too_large")
-		} else if mediaType, _, err := mime.ParseMediaType(contentType); err != nil {
+		} else if mediaType, params, err := mime.ParseMediaType(contentType); err != nil {
 			input.Omissions = append(input.Omissions, "malformed_content_type")
 		} else {
-			input.ContentType = mediaType
+			input.ContentType = mime.FormatMediaType(mediaType, params)
 		}
 	}
 	text, omission := decisionBodyText(body, req.Header)
@@ -73,6 +74,27 @@ func buildDecisionInput(req *http.Request, target destination, body []byte) Revi
 		input.Omissions = append(input.Omissions, omission)
 	}
 	return input
+}
+
+func maskReviewCredentials(input *ReviewInput, rules []compiledRule) {
+	const managed = "[managed credential]"
+	for _, rule := range rules {
+		for _, replacement := range rule.replacePlaceholder {
+			if replacement.inPath {
+				input.Path = strings.ReplaceAll(input.Path, replacement.placeholder, managed)
+			}
+			if replacement.inQuery {
+				for _, values := range input.Query {
+					for i, value := range values {
+						values[i] = strings.ReplaceAll(value, replacement.placeholder, managed)
+					}
+				}
+			}
+		}
+	}
+	if len(input.Path) > maxDecisionURLBytes || len(input.Query.Encode()) > maxDecisionURLBytes {
+		input.Omissions = append(input.Omissions, "masked_url_too_large")
+	}
 }
 
 func validDecisionQuery(query url.Values) bool {

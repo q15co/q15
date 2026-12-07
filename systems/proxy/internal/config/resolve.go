@@ -123,6 +123,7 @@ func resolveProxyRuleRuntime(
 			Placeholder: placeholder,
 			Secret:      env.Secret,
 			In:          append([]string(nil), env.In...),
+			Header:      env.Header,
 		}
 		for _, ruleName := range env.Rules {
 			idx, ok := ruleIndexByName[ruleName]

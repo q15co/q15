@@ -443,12 +443,13 @@ identifies the cause, and `content_coding` identifies the codec when available. 
 
 The proxy builds the System One review input before applying credential injection. The input
 contains the scheme, host, port, method, decoded path, decoded query names and values, normalized
-media type, and UTF-8 body text. The proxy decodes declared content encodings and recognizable
-whole-body Base64 and gzip wrappers before review, including when those wrappers are nested. The
-same three-layer limit applies across both. Configured markers are checked against the decoded body
-before any model call. The proxy forwards the original request body. Multipart text includes the
-MIME envelope, so embedded HTML and filenames are visible in the preview. The review input excludes
-URL userinfo and header values other than the normalized media type.
+content type with its parameters, and UTF-8 body text. The proxy decodes declared content encodings
+and recognizable whole-body Base64 and gzip wrappers before review, including when those wrappers
+are nested. The same three-layer limit applies across both. Configured markers are checked against
+the decoded body before any model call. The proxy forwards the original request body. Multipart text
+includes the MIME envelope, so embedded HTML and filenames are visible in the preview. The review
+input excludes URL userinfo and header values other than the normalized content type. Matched path
+and query placeholders appear as `[managed credential]` in the review input.
 
 Paths and encoded queries have a 2 KiB limit each, and bodies have an 8 KiB preview limit before and
 after decoding. The review log lists any fields the proxy could not include under `input_omissions`.
@@ -482,13 +483,26 @@ starter policies cover `nix-cache-info`, hash-named `.narinfo` metadata, and has
 keep the request on the normal review path. The proxy uses a fixed user agent for bypassed reads.
 Destination and marker checks still apply. The proxy logs the matched rule name as `review_bypass`.
 
-In `shadow` mode the review can add latency and cost, and forwarding still uses the deterministic
-policy. In `enforce` mode the proxy also requires a model allow or operator approval. HTTP 403 means
-held or the proxy could not fully inspect the request. HTTP 503 means the provider failed or timed
-out. The `proxy egress review` log records the recommendation, flagged risks, duration, and provider
-token usage. The decision timeout is ten seconds. Cloud review itself is an external disclosure of
-the supplied state. The reviewer assumes it has no independently verified consent to share private
-information.
+In `enforce` mode the proxy requires the HTTP `Host` to match the reviewed destination and accepts
+GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. It supplies a fixed user agent and forwards a
+bounded set of supported headers and values. The same checks apply when forwarding an approved
+request. Unsupported metadata returns HTTP 403 with `decision_incomplete` and a reason. In `shadow`
+mode the proxy logs these decisions and uses the existing deterministic forwarding policy.
+
+A matched credential rule can supply an entire header through `set_header` or `set_basic_auth`. For
+`proxy.env` and `replace_placeholder`, use an optional `header` binding to match the full header
+value before substituting the credential. For example, an API-key provider might use
+`header: {name: X-Api-Key, value: '{placeholder}'}` and a cookie might use
+`header: {name: Cookie, value: 'session={placeholder}'}`. Existing header mappings without a binding
+accept an exact `Authorization` bearer or token placeholder in enforce mode. Custom credential
+headers use a binding. The proxy still applies destination and path rules before substitution.
+
+Each proxy allows four concurrent cloud reviews and starts up to two per second with an eight-call
+burst. In enforce mode, overload returns HTTP 503 with `decision_overloaded` and `Retry-After`.
+Provider failure or timeout also returns HTTP 503. The decision timeout is ten seconds. The
+`proxy egress review` log records the recommendation, flagged risks, duration, and provider token
+usage. Cloud review discloses the supplied state to Ollama. The reviewer assumes it has no
+independently verified consent to share private information.
 
 In the q15-web sidebar, **Approvals** shows a badge for new requests. Opening or refreshing the
 queue clears the badge for the requests shown. Select the ID reported by the exec tool to inspect
@@ -549,6 +563,9 @@ proxy:
         - github-api
       in:
         - header
+      header:
+        name: Authorization
+        value: 'Bearer {placeholder}'
 ```
 
 Proxy secret aliases resolve from either the uppercased alias env var or its `_FILE` companion.

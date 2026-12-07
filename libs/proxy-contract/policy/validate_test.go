@@ -34,6 +34,29 @@ func TestValidateAcceptsAWrittenPolicy(t *testing.T) {
 	}
 }
 
+func TestCredentialHeaderBinding(t *testing.T) {
+	for _, tt := range []struct {
+		name, field, value string
+		placements         []string
+		valid              bool
+	}{
+		{name: "default header placement", field: "X-Api-Key", value: "{placeholder}", valid: true},
+		{name: "bound cookie", field: "Cookie", value: "session={placeholder}", placements: []string{"header"}, valid: true},
+		{name: "requires header placement", field: "X-Api-Key", value: "{placeholder}", placements: []string{"query"}},
+		{name: "requires a slot", field: "X-Api-Key", value: "literal"},
+		{name: "one slot", field: "X-Api-Key", value: "{placeholder} {placeholder}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validPolicy()
+			cfg.Proxy.Env[0].In = tt.placements
+			cfg.Proxy.Env[0].Header = &ProxyCredentialHeader{Name: tt.field, Value: tt.value}
+			if err := cfg.Validate(); (err == nil) != tt.valid {
+				t.Fatalf("Validate = %v, want valid=%t", err, tt.valid)
+			}
+		})
+	}
+}
+
 // An absent version is the version this build reads: a policy written before the
 // field existed is not an older policy.
 func TestValidateAcceptsAnAbsentSchemaVersion(t *testing.T) {

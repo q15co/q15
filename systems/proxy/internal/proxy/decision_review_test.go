@@ -38,6 +38,8 @@ func TestEgressReviewControlsForwarding(t *testing.T) {
 		{name: "uncertain", mode: mode, recommendation: ReviewUncertain, status: 403, calls: 1, block: "decision_uncertain"},
 		{name: "provider error", mode: mode, err: errors.New("test provider error"), status: 503, calls: 1, block: "decision_unavailable"},
 		{name: "timeout", mode: mode, err: context.DeadlineExceeded, status: 503, calls: 1, block: "decision_timeout"},
+		{name: "overloaded", mode: mode, err: errReviewCapacity, status: 503, calls: 1, block: "decision_overloaded"},
+		{name: "shadow overloaded", mode: policy.DecisionShadow, err: errReviewCapacity, status: 204, calls: 1},
 		{name: "incomplete", mode: mode, body: "\x00", status: 403, block: "decision_incomplete"},
 		{name: "marker", mode: mode, body: testMarker, status: 403, block: "decision_preflight_block"},
 		{name: "shadow marker", mode: policy.DecisionShadow, body: testMarker, status: 403, block: blockMarker},
@@ -83,6 +85,9 @@ func TestEgressReviewControlsForwarding(t *testing.T) {
 			}
 			if got := forwarded.Load(); (got == 1) != (tt.status == http.StatusNoContent) {
 				t.Fatalf("forwarded = %d for status %d", got, tt.status)
+			}
+			if tt.block == "decision_overloaded" && resp.Header.Get("Retry-After") != "1" {
+				t.Error("overload response must tell the caller when to retry")
 			}
 		})
 	}

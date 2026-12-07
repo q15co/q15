@@ -29,6 +29,9 @@ proxy:
       secret: github_token
       rules:
         - github-api
+      header:
+        name: authorization
+        value: 'Bearer {placeholder}'
 `), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -71,6 +74,10 @@ proxy:
 	}
 	if len(runtime.Rules) != 1 || len(runtime.Rules[0].ReplacePlaceholder) != 1 {
 		t.Fatalf("expected expanded placeholder replacement, got %#v", runtime.Rules)
+	}
+	if header := runtime.Rules[0].ReplacePlaceholder[0].Header; header == nil ||
+		header.Name != "Authorization" || header.Value != "Bearer {placeholder}" {
+		t.Fatalf("credential header binding was lost: %#v", header)
 	}
 	if runtime.PolicyRevision == "" {
 		t.Fatal("expected policy revision")

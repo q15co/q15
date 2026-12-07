@@ -44,6 +44,9 @@ func (p Profile) ProxyPolicy() (policy.Config, error) {
 					Secret: githubTokenFile,
 					Rules:  []string{githubAPIRule},
 					In:     []string{"header"},
+					Header: &policy.ProxyCredentialHeader{
+						Name: "Authorization", Value: "Bearer {placeholder}",
+					},
 				},
 			},
 		},

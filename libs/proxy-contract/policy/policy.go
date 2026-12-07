@@ -45,10 +45,11 @@ type Proxy struct {
 
 // ProxyEnv defines one command env var backed by a proxy-managed secret.
 type ProxyEnv struct {
-	Name   string   `yaml:"name"`
-	Secret string   `yaml:"secret"`
-	Rules  []string `yaml:"rules"`
-	In     []string `yaml:"in"`
+	Name   string                 `yaml:"name"`
+	Secret string                 `yaml:"secret"`
+	Rules  []string               `yaml:"rules"`
+	In     []string               `yaml:"in"`
+	Header *ProxyCredentialHeader `yaml:"header,omitempty" json:",omitempty"`
 }
 
 // ProxyRule defines host/path matches and request mutations. The mutations are
@@ -71,9 +72,19 @@ type ProxyBasicAuth struct {
 
 // ProxyPlaceholderReplacement replaces placeholders with secret values.
 type ProxyPlaceholderReplacement struct {
-	Placeholder string   `yaml:"placeholder"`
-	Secret      string   `yaml:"secret"`
-	In          []string `yaml:"in"`
+	Placeholder string                 `yaml:"placeholder"`
+	Secret      string                 `yaml:"secret"`
+	In          []string               `yaml:"in"`
+	Header      *ProxyCredentialHeader `yaml:"header,omitempty" json:",omitempty"`
+}
+
+// CredentialPlaceholder marks the substitution position in a header value template.
+const CredentialPlaceholder = "{placeholder}"
+
+// ProxyCredentialHeader binds a substitution to one full header value.
+type ProxyCredentialHeader struct {
+	Name  string `yaml:"name"`
+	Value string `yaml:"value"`
 }
 
 // Decode parses exactly one policy document. Unknown fields and a second

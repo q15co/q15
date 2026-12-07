@@ -19,7 +19,7 @@ func (s *Server) readAllowRule(req *http.Request, target destination, body []byt
 	for key, values := range req.Header {
 		switch key {
 		case "User-Agent":
-			// The forwarded value is replaced after marker scanning.
+			// Bypassed requests forward a proxy-generated user agent.
 		case "Accept":
 			if len(values) != 1 || (values[0] != "*/*" && values[0] != "application/octet-stream") {
 				return ""

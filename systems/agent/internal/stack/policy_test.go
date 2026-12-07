@@ -115,10 +115,12 @@ func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
 		t.Fatalf("rendered env = %#v, shipped env = %#v", got.Proxy.Env, want.Proxy.Env)
 	}
 	for i := range got.Proxy.Env {
+		gotHeader, wantHeader := got.Proxy.Env[i].Header, want.Proxy.Env[i].Header
 		if got.Proxy.Env[i].Name != want.Proxy.Env[i].Name ||
 			got.Proxy.Env[i].Secret != want.Proxy.Env[i].Secret ||
 			!slices.Equal(got.Proxy.Env[i].Rules, want.Proxy.Env[i].Rules) ||
-			!slices.Equal(got.Proxy.Env[i].In, want.Proxy.Env[i].In) {
+			!slices.Equal(got.Proxy.Env[i].In, want.Proxy.Env[i].In) ||
+			gotHeader == nil || wantHeader == nil || *gotHeader != *wantHeader {
 			t.Fatalf(
 				"rendered env[%d] = %#v, shipped = %#v",
 				i,

@@ -15,7 +15,7 @@ func TestNixCacheBypassKeepsReviewForOtherRequests(t *testing.T) {
 	const info = "/nix-cache-info"
 	for _, tt := range []struct {
 		name, method, url, key, value, body string
-		bypass, deny, absent                bool
+		bypass, deny, absent, unsupported   bool
 	}{
 		{name: "cache info", method: "GET", url: base + info, key: "User-Agent", value: "curl/8.14.1 Nix/2.30.0", bypass: true},
 		{name: "no allow rule", method: "GET", url: base + info, absent: true},
@@ -29,9 +29,9 @@ func TestNixCacheBypassKeepsReviewForOtherRequests(t *testing.T) {
 		{name: "other port", method: "GET", url: base + ":8443" + info},
 		{name: "write", method: "POST", url: base + info},
 		{name: "body", method: "GET", url: base + info, body: "notes"},
-		{name: "authorization", method: "GET", url: base + info, key: "Authorization", value: "Bearer example"},
-		{name: "cookie", method: "GET", url: base + info, key: "Cookie", value: "session=example"},
-		{name: "custom header", method: "GET", url: base + info, key: "X-Extra", value: "notes"},
+		{name: "authorization", method: "GET", url: base + info, key: "Authorization", value: "Bearer example", unsupported: true},
+		{name: "cookie", method: "GET", url: base + info, key: "Cookie", value: "session=example", unsupported: true},
+		{name: "custom header", method: "GET", url: base + info, key: "X-Extra", value: "notes", unsupported: true},
 		{name: "destination deny", method: "GET", url: base + info, deny: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,6 +80,15 @@ func TestNixCacheBypassKeepsReviewForOtherRequests(t *testing.T) {
 				if calls != 0 || resp == nil || resp.Header.Get(refusalHeader) == "" {
 					t.Fatalf(
 						"destination deny did not precede bypass: calls=%d, response=%v",
+						calls,
+						resp,
+					)
+				}
+			case tt.unsupported:
+				if calls != 0 || resp == nil ||
+					resp.Header.Get(egressBlockHeader) != "decision_incomplete" {
+					t.Fatalf(
+						"unsupported metadata reached review or the Nix bypass: calls=%d, response=%v",
 						calls,
 						resp,
 					)

@@ -28,3 +28,6 @@ proxy:
         - github-api
       in:
         - header
+      header:
+        name: Authorization
+        value: 'Bearer {placeholder}'
