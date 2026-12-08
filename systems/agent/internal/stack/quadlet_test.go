@@ -536,7 +536,8 @@ func TestAgentPreparesNoCredentialTheProfileDoesNotDeclare(t *testing.T) {
 // TestHostedProfilePreparesTheCredentialsItNames is the other half of the rule
 // about credentials: every declared key gets a pointer and a Podman secret mount.
 func TestHostedProfilePreparesTheCredentialsItNames(t *testing.T) {
-	agent := rendered(t, hostedProfile())["q15-agent.container"]
+	units := rendered(t, hostedProfile())
+	agent := units["q15-agent.container"]
 
 	want := map[string]string{
 		"Q15_CHAT_API_KEY_FILE":  "/run/secrets/q15_chat_api_key",
@@ -576,7 +577,16 @@ func TestHostedProfilePreparesTheCredentialsItNames(t *testing.T) {
 	if got := agent["Secret"]; strings.Join(got, "\n") != strings.Join(wantSecrets, "\n") {
 		t.Fatalf("agent secrets = %v, want %v", got, wantSecrets)
 	}
-
+	proxy := units["q15-proxy.container"]
+	if got := environment(t, proxy, "OLLAMA_API_KEY_FILE"); got != "/run/secrets/ollama_api_key" {
+		t.Fatalf("proxy did not reuse the Ollama credential: %q", got)
+	}
+	if got := volumeMount(t, proxy, "q15_egress_approval"); got != "q15_egress_approval:/run/q15-egress" {
+		t.Fatalf("proxy approval mount = %q", got)
+	}
+	if got := volumeMount(t, agent, "q15_egress_approval"); got != "q15_egress_approval:/run/q15-egress:ro" {
+		t.Fatalf("agent approval mount = %q", got)
+	}
 }
 
 // resourceNames is every name one stack owns: its units, the containers inside

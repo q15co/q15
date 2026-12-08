@@ -29,6 +29,9 @@ proxy:
       secret: github_token
       rules:
         - github-api
+      header:
+        name: authorization
+        value: 'Bearer {placeholder}'
 `), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -72,8 +75,44 @@ proxy:
 	if len(runtime.Rules) != 1 || len(runtime.Rules[0].ReplacePlaceholder) != 1 {
 		t.Fatalf("expected expanded placeholder replacement, got %#v", runtime.Rules)
 	}
+	if header := runtime.Rules[0].ReplacePlaceholder[0].Header; header == nil ||
+		header.Name != "Authorization" || header.Value != "Bearer {placeholder}" {
+		t.Fatalf("credential header binding was lost: %#v", header)
+	}
 	if runtime.PolicyRevision == "" {
 		t.Fatal("expected policy revision")
+	}
+}
+
+func TestLoadRuntimeFindsSeparateReviewCredential(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "fixture-github")
+	t.Setenv("OLLAMA_API_KEY", "")
+	t.Setenv("OLLAMA_API_KEY_FILE", "")
+	path := filepath.Join(t.TempDir(), "proxy.yaml")
+	if err := os.WriteFile(path, []byte(`egress:
+  decision:
+    model: clef
+    mode: shadow
+proxy:
+  secrets: [github_token]
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRuntime(path); err == nil || !strings.Contains(err.Error(), "OLLAMA_API_KEY") {
+		t.Fatalf("missing review credential yielded %v", err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "ollama-key")
+	if err := os.WriteFile(keyPath, []byte("fixture-ollama\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OLLAMA_API_KEY_FILE", keyPath)
+	runtime, err := LoadRuntime(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.DecisionAPIKey != "fixture-ollama" || len(runtime.SecretValues) != 1 ||
+		len(runtime.EnvValues) != 0 {
+		t.Fatal("review credential was not isolated from proxy request substitutions")
 	}
 }
 

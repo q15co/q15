@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/q15co/q15/systems/agent/internal/decision"
+	"github.com/q15co/q15/libs/decision"
 )
 
 func TestClientSystemOneQuestionTypesAndBatch(t *testing.T) {

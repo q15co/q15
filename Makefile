@@ -18,6 +18,7 @@ PNPM = $(TOOLS_BIN_DIR)/pnpm
 EXEC_CONTRACT_MOD_DIR ?= libs/exec-contract
 PROXY_CONTRACT_MOD_DIR ?= libs/proxy-contract
 CHAT_CONTRACT_MOD_DIR ?= libs/chat-contract
+DECISION_MOD_DIR ?= libs/decision
 
 TOOLS_BIN_DIR := $(CURDIR)/.tools/bin
 
@@ -105,6 +106,7 @@ test:
 	./scripts/compose-contract-test.sh
 	cd $(EXEC_CONTRACT_MOD_DIR) && CGO_ENABLED=0 $(GO) test ./...
 	cd $(PROXY_CONTRACT_MOD_DIR) && CGO_ENABLED=0 $(GO) test ./...
+	cd $(DECISION_MOD_DIR) && CGO_ENABLED=0 $(GO) test ./...
 	$(MAKE) test-chat
 	$(MAKE) test-agent
 	cd $(EXEC_MOD_DIR) && CGO_ENABLED=0 $(GO) test ./...

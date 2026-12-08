@@ -278,6 +278,19 @@ describe("socket transport", () => {
     await vi.waitFor(() => expect(events.connection).toHaveBeenLastCalledWith("unauthorized"));
     transport.stop();
   });
+  it("sends an approval through the sealed transport with its correlation ID", async () => {
+    const { transport, socket } = await setup();
+    const wrap = vi.spyOn(transport.content, "wrap");
+    transport.egress({ action: "approve", id: "hold-id" }, "approval-ref");
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
+    expect(wrap).toHaveBeenCalledWith(expect.objectContaining({ type: "egress.request" }));
+    expect(socket.sent.at(-1)).toMatchObject({
+      type: "egress.request",
+      id: "approval-ref",
+      payload: { action: "approve", id: "hold-id" },
+    });
+    transport.stop();
+  });
   it("connects with hello then sends, queues through the server, aborts and syncs", async () => {
     const { transport, socket, events } = await setup();
     expect(socket.sent[0]).toMatchObject({ v: 3, type: "hello", payload: { cursor: "41" } });

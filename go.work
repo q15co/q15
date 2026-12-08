@@ -4,6 +4,7 @@ toolchain go1.27.4
 
 use (
 	./libs/chat-contract
+	./libs/decision
 	./libs/exec-contract
 	./libs/proxy-contract
 	./systems/agent

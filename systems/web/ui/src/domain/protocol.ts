@@ -6,6 +6,11 @@ import type {
   HelloPayload,
   KeyPayload,
   ErrorPayload,
+  EgressDetails,
+  EgressEntry,
+  EgressRequest,
+  EgressResult,
+  EgressUnreadPayload,
   FinalPayload,
   Frame,
   Message,
@@ -42,6 +47,7 @@ export type ClientPayloads = {
   sync: Cursor;
   "msg.send": SendRequest;
   "msg.abort": AbortRequest;
+  "egress.request": EgressRequest;
   "msg.ack": AckRequest;
   "msg.status": Record<string, never>;
   presence: PresenceRequest;
@@ -57,6 +63,8 @@ export type ServerFrame =
   | Envelope<"msg.final", FinalPayload>
   | Envelope<"msg.status", StatusPayload>
   | Envelope<"notice", NoticePayload>
+  | Envelope<"egress.result", EgressResult>
+  | Envelope<"egress.unread", EgressUnreadPayload>
   | Envelope<"error", ErrorPayload>
   | Envelope<"pong", Record<string, never>>;
 
@@ -113,6 +121,22 @@ function isEnvelope(value: unknown): value is Frame {
   );
 }
 
+const stringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+const egressEntry = (value: unknown): value is EgressEntry =>
+  isRecord(value) &&
+  typeof value.id === "string" &&
+  typeof value.method === "string" &&
+  typeof value.destination === "string" &&
+  typeof value.expires_at === "string" &&
+  stringArray(value.risks);
+const egressDetails = (value: unknown): value is EgressDetails =>
+  isRecord(value) &&
+  egressEntry(value.entry) &&
+  typeof value.url === "string" &&
+  typeof value.body === "string" &&
+  stringArray(value.headers);
+
 function isServerFrame(f: Frame): f is ServerFrame {
   const p = f.payload;
   if (!isRecord(p)) return false;
@@ -149,6 +173,15 @@ function isServerFrame(f: Frame): f is ServerFrame {
         typeof p.queued === "boolean" &&
         optionalString(p.client_msg_id)
       );
+    case "egress.unread":
+      return integer(p.count) && p.count >= 0;
+    case "egress.result":
+      return (
+        typeof p.status === "string" &&
+        (p.pending === undefined || (Array.isArray(p.pending) && p.pending.every(egressEntry))) &&
+        (p.details === undefined || egressDetails(p.details)) &&
+        (p.upstream_status === undefined || integer(p.upstream_status))
+      );
     case "notice":
       return typeof p.code === "string" && typeof p.text === "string";
     case "error":
@@ -181,6 +214,8 @@ function isClientFrame(f: Frame): f is ClientFrame {
       } catch {
         return false;
       }
+    case "egress.request":
+      return typeof p.action === "string" && optionalString(p.id);
     case "msg.abort":
       return decimal(p.turn);
     case "msg.ack":

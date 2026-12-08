@@ -13,7 +13,7 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/q15co/q15/systems/agent/internal/decision"
+	"github.com/q15co/q15/libs/decision"
 )
 
 func TestOllamaDecisionSDKPreservesTypedBatch(t *testing.T) {

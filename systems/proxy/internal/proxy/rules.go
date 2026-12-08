@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/textproto"
 	"strings"
+
+	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
 // Rule describes one host/path-matched request mutation applied by the proxy.
@@ -30,6 +32,7 @@ type PlaceholderReplacement struct {
 	Placeholder string
 	Secret      string
 	In          []string
+	Header      *policy.ProxyCredentialHeader
 }
 
 type compiledRule struct {
@@ -42,11 +45,14 @@ type compiledRule struct {
 }
 
 type compiledPlaceholderReplacement struct {
-	placeholder string
-	secretValue string
-	inHeader    bool
-	inQuery     bool
-	inPath      bool
+	placeholder           string
+	secretValue           string
+	inHeader              bool
+	inQuery               bool
+	inPath                bool
+	headerName            string
+	headerValue           string
+	credentialHeaderValue string
 }
 
 func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule, error) {
@@ -134,6 +140,13 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					placeholder: strings.TrimSpace(repl.Placeholder),
 					secretValue: secretValue,
 				}
+				if compiledRepl.placeholder == "" {
+					return nil, fmt.Errorf(
+						"rule[%d].replace_placeholder[%d].placeholder is required",
+						i,
+						j,
+					)
+				}
 				for _, where := range repl.In {
 					switch strings.ToLower(strings.TrimSpace(where)) {
 					case "header":
@@ -143,6 +156,29 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					case "path":
 						compiledRepl.inPath = true
 					}
+				}
+				if repl.Header != nil {
+					if err := repl.Header.Validate(repl.In); err != nil {
+						return nil, fmt.Errorf(
+							"rule[%d].replace_placeholder[%d].header: %w",
+							i,
+							j,
+							err,
+						)
+					}
+					compiledRepl.headerName = textproto.CanonicalMIMEHeaderKey(repl.Header.Name)
+					compiledRepl.headerValue = strings.Replace(
+						repl.Header.Value,
+						policy.CredentialPlaceholder,
+						compiledRepl.placeholder,
+						1,
+					)
+					compiledRepl.credentialHeaderValue = strings.Replace(
+						repl.Header.Value,
+						policy.CredentialPlaceholder,
+						secretValue,
+						1,
+					)
 				}
 				compiled.replacePlaceholder = append(compiled.replacePlaceholder, compiledRepl)
 			}
@@ -177,7 +213,7 @@ func (r compiledRule) matchesRequest(req *http.Request) bool {
 	return false
 }
 
-func (r compiledRule) apply(req *http.Request, secretValues map[string]string) error {
+func (r compiledRule) apply(req *http.Request, secretValues map[string]string, enforce bool) error {
 	for headerName, tmpl := range r.setHeader {
 		value, err := renderSecretTemplate(tmpl, secretValues)
 		if err != nil {
@@ -186,7 +222,7 @@ func (r compiledRule) apply(req *http.Request, secretValues map[string]string) e
 		req.Header.Set(headerName, value)
 	}
 	for _, repl := range r.replacePlaceholder {
-		applyCompiledPlaceholderReplacement(req, repl)
+		applyCompiledPlaceholderReplacement(req, repl, enforce)
 	}
 	if r.setBasicAuthHeader != "" {
 		req.Header.Set("Authorization", r.setBasicAuthHeader)
@@ -194,13 +230,37 @@ func (r compiledRule) apply(req *http.Request, secretValues map[string]string) e
 	return nil
 }
 
-func applyCompiledPlaceholderReplacement(req *http.Request, repl compiledPlaceholderReplacement) {
+func (repl compiledPlaceholderReplacement) matchesHeader(name string, values []string) bool {
+	if !repl.inHeader || len(values) != 1 {
+		return false
+	}
+	if repl.headerName != "" {
+		return name == repl.headerName && values[0] == repl.headerValue
+	}
+	// Legacy environment mappings already use standard Authorization schemes.
+	scheme, value, ok := strings.Cut(values[0], " ")
+	return name == "Authorization" && ok && value == repl.placeholder &&
+		(strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "token"))
+}
+
+func applyCompiledPlaceholderReplacement(
+	req *http.Request,
+	repl compiledPlaceholderReplacement,
+	enforce bool,
+) {
 	if req == nil || repl.placeholder == "" {
 		return
 	}
 
-	if repl.inHeader {
+	if repl.headerName != "" {
+		if repl.matchesHeader(repl.headerName, req.Header.Values(repl.headerName)) {
+			req.Header.Set(repl.headerName, repl.credentialHeaderValue)
+		}
+	} else if repl.inHeader {
 		for headerName, values := range req.Header {
+			if enforce && !repl.matchesHeader(headerName, values) {
+				continue
+			}
 			changed := false
 			for i, value := range values {
 				replaced := strings.ReplaceAll(value, repl.placeholder, repl.secretValue)

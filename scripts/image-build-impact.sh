@@ -27,7 +27,9 @@ while IFS= read -r file; do
 	if matches_any "${file}" \
 		"systems/agent/**" \
 		"libs/exec-contract/**" \
+		"libs/proxy-contract/approval/**" \
 		"libs/chat-contract/**" \
+		"libs/decision/**" \
 		".containerignore" \
 		"go.work" \
 		"go.work.sum" \
@@ -50,6 +52,7 @@ while IFS= read -r file; do
 	if matches_any "${file}" \
 		"systems/proxy/**" \
 		"libs/proxy-contract/**" \
+		"libs/decision/**" \
 		".containerignore" \
 		"go.work" \
 		"go.work.sum" \
@@ -75,6 +78,7 @@ while IFS= read -r file; do
 		"brand/svg/**" \
 		"scripts/sync-ui-brand.py" \
 		"libs/chat-contract/browser/**" \
+		"libs/proxy-contract/approval/**" \
 		"scripts/tool-versions.sh" \
 		"scripts/project-setup.sh" \
 		"scripts/check-ui-*" \

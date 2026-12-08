@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/q15co/q15/libs/decision/systemone"
 	"github.com/q15co/q15/systems/agent/internal/embed"
-	"github.com/q15co/q15/systems/agent/internal/provider/systemone"
 	"github.com/q15co/q15/systems/agent/internal/providertypes"
 )
 

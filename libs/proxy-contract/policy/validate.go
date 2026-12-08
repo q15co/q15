@@ -5,13 +5,31 @@ import (
 	"fmt"
 	"net/textproto"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 var (
 	secretAliasRE = regexp.MustCompile(`^[a-z0-9_-]+$`)
 	envNameRE     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	headerNameRE  = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+	headerValueRE = regexp.MustCompile(`^[\x20-\x7e]+$`)
 )
+
+// Validate checks a header binding against the normalized substitution placements.
+func (h *ProxyCredentialHeader) Validate(placements []string) error {
+	if h == nil {
+		return nil
+	}
+	if !slices.Contains(placements, "header") {
+		return errors.New("header binding requires header placement")
+	}
+	if !headerNameRE.MatchString(h.Name) || strings.EqualFold(h.Name, "Host") ||
+		!headerValueRE.MatchString(h.Value) || strings.Count(h.Value, CredentialPlaceholder) != 1 {
+		return errors.New("header binding requires a valid name and one {placeholder} in its value")
+	}
+	return nil
+}
 
 // Validate checks that the policy is internally consistent: that the schema
 // version is one this build reads, that every rule can match something, and
@@ -145,6 +163,9 @@ func validateProxy(proxy Proxy) error {
 			if len(repl.In) == 0 {
 				return fmt.Errorf("rules[%d].replace_placeholder[%d].in must not be empty", i, j)
 			}
+			if err := repl.Header.Validate(repl.In); err != nil {
+				return fmt.Errorf("rules[%d].replace_placeholder[%d].header: %w", i, j, err)
+			}
 			for k, where := range repl.In {
 				where = strings.ToLower(strings.TrimSpace(where))
 				switch where {
@@ -222,6 +243,9 @@ func validateProxy(proxy Proxy) error {
 
 		if len(mapping.In) == 0 {
 			continue
+		}
+		if err := mapping.Header.Validate(mapping.In); err != nil {
+			return fmt.Errorf("env[%d].header: %w", i, err)
 		}
 		for j, where := range mapping.In {
 			where = strings.ToLower(strings.TrimSpace(where))

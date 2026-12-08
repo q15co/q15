@@ -586,6 +586,7 @@ type ProxyRefusal struct {
 	Destination   string                 `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
 	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	Rule          string                 `protobuf:"bytes,3,opt,name=rule,proto3" json:"rule,omitempty"`
+	ApprovalId    string                 `protobuf:"bytes,4,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -637,6 +638,13 @@ func (x *ProxyRefusal) GetCode() string {
 func (x *ProxyRefusal) GetRule() string {
 	if x != nil {
 		return x.Rule
+	}
+	return ""
+}
+
+func (x *ProxyRefusal) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
 	}
 	return ""
 }
@@ -1662,11 +1670,13 @@ const file_q15_exec_v1_execution_proto_rawDesc = "" +
 	" \x01(\x05R\bexitCode\x12\"\n" +
 	"\rhas_exit_code\x18\v \x01(\bR\vhasExitCode\x12-\n" +
 	"\x12termination_reason\x18\f \x01(\tR\x11terminationReason\x12@\n" +
-	"\x0eproxy_refusals\x18\r \x03(\v2\x19.q15.exec.v1.ProxyRefusalR\rproxyRefusals\"X\n" +
+	"\x0eproxy_refusals\x18\r \x03(\v2\x19.q15.exec.v1.ProxyRefusalR\rproxyRefusals\"y\n" +
 	"\fProxyRefusal\x12 \n" +
 	"\vdestination\x18\x01 \x01(\tR\vdestination\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
-	"\x04rule\x18\x03 \x01(\tR\x04rule\"\x94\x01\n" +
+	"\x04rule\x18\x03 \x01(\tR\x04rule\x12\x1f\n" +
+	"\vapproval_id\x18\x04 \x01(\tR\n" +
+	"approvalId\"\x94\x01\n" +
 	"\x13StartSessionRequest\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12\x1a\n" +
 	"\bpackages\x18\x02 \x03(\tR\bpackages\x12\x1f\n" +

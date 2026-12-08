@@ -9,7 +9,7 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/q15co/q15/systems/agent/internal/decision"
+	"github.com/q15co/q15/libs/decision"
 )
 
 var _ decision.Client = (*Client)(nil)

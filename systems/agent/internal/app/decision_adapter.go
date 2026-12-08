@@ -6,11 +6,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/q15co/q15/systems/agent/internal/decision"
+	"github.com/q15co/q15/libs/decision"
+	"github.com/q15co/q15/libs/decision/systemone"
 	"github.com/q15co/q15/systems/agent/internal/modelcatalog"
 	"github.com/q15co/q15/systems/agent/internal/provider/ollama"
 	"github.com/q15co/q15/systems/agent/internal/provider/openaicompatible"
-	"github.com/q15co/q15/systems/agent/internal/provider/systemone"
 	"github.com/q15co/q15/systems/agent/internal/providertypes"
 )
 

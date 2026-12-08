@@ -25,6 +25,7 @@ services:
       start_period: 10s
     environment:
       GITHUB_TOKEN_FILE: /run/secrets/github_token
+      OLLAMA_API_KEY_FILE: /run/secrets/ollama_api_key
     volumes:
       - type: bind
         source: ./deploy/compose/proxy-policy.yaml
@@ -41,8 +42,12 @@ services:
       - type: volume
         source: q15_proxy_state
         target: /var/lib/q15/proxy
+      - type: volume
+        source: q15_egress_approval
+        target: /run/q15-egress
     secrets:
       - github_token
+      - ollama_api_key
 
   q15-exec:
     image: localhost/q15-exec:dev
@@ -248,6 +253,10 @@ services:
       - type: volume
         source: q15_bridge
         target: /run/q15
+      - type: volume
+        source: q15_egress_approval
+        target: /run/q15-egress
+        read_only: true
     secrets:
       - q15_postgres_password
       - moonshot_api_key
@@ -325,6 +334,7 @@ volumes:
   q15_media:
   q15_memory:
   q15_proxy_state:
+  q15_egress_approval:
   q15_qdrant_storage:
   q15_skills:
   q15_workspace:

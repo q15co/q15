@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/q15co/q15/systems/agent/internal/decision"
+	"github.com/q15co/q15/libs/decision"
 )
 
 type decisionClientFunc func(context.Context, decision.Request) (decision.Response, error)

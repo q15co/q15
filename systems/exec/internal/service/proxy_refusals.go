@@ -55,6 +55,7 @@ func (m *Manager) sessionProxyRefusals(trace string) []*execpb.ProxyRefusal {
 			Destination: refusal.GetDestination(),
 			Code:        refusal.GetCode(),
 			Rule:        refusal.GetRule(),
+			ApprovalId:  refusal.GetApprovalId(),
 		})
 	}
 	return result

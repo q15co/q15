@@ -10,8 +10,10 @@ import {
 import type { Frame, HelloPayload, Sealed } from "../generated/protocol";
 
 import { parseSealed } from "../domain/protocol.ts";
+import { PLAINTEXT_FRAME_TYPES } from "../generated/protocol";
 import { frame } from "../infrastructure/envelope.ts";
 
+const hasContent = (type: string) => !PLAINTEXT_FRAME_TYPES.some((control) => control === type);
 const context = (value: Frame) =>
   [value.v, value.id, value.type, new Date(value.ts).toISOString(), value.seq].join("\n");
 const aad = (value: Frame, stream: string, index: number, final: boolean) =>
@@ -48,12 +50,7 @@ export class TestSealer {
     contentType = "application/json",
     payload = Buffer.from(JSON.stringify(value.payload)),
   ): Frame {
-    if (
-      !["delta", "snapshot", "msg.final", "notice", "history", "media.get", "media.done"].includes(
-        value.type,
-      )
-    )
-      return value;
+    if (!hasContent(value.type)) return value;
     const stream = randomBytes(16).toString("base64url");
     const key = Buffer.from(
       hkdfSync(
@@ -106,7 +103,7 @@ export class TestSealer {
     return { contentType: plain.subarray(2, 2 + size).toString(), bytes: plain.subarray(2 + size) };
   }
   open(value: Frame): Frame {
-    if (value.type !== "msg.send") return value;
+    if (!hasContent(value.type)) return value;
     const payload: unknown = JSON.parse(this.openBytes(value).bytes.toString());
     return { ...value, payload };
   }

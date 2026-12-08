@@ -441,6 +441,102 @@ The egress decision log includes the `reason` and `location` of a block. An `ins
 identifies the cause, and `content_coding` identifies the codec when available. A marker match adds
 `marker_line`, the one-based line number in the loaded marker file.
 
+The proxy builds the System One review input before applying credential injection. The input
+contains the scheme, host, port, method, decoded path, decoded query names and values, normalized
+content type with its parameters, and UTF-8 body text. The proxy decodes declared content encodings
+and recognizable whole-body Base64 and gzip wrappers before review, including when those wrappers
+are nested. The same three-layer limit applies across both. Configured markers are checked against
+the decoded body before any model call. The proxy forwards the original request body. Multipart text
+includes the MIME envelope, so embedded HTML and filenames are visible in the preview. The review
+input excludes URL userinfo and header values other than the normalized content type. Matched path
+and query placeholders appear as `[managed credential]` in the review input.
+
+Paths and encoded queries have a 2 KiB limit each, and bodies have an 8 KiB preview limit before and
+after decoding. The review log lists any fields the proxy could not include under `input_omissions`.
+Raw review input stays out of the logs.
+
+To enable review for traffic authorized to go to Ollama Cloud, configure a model and a mode:
+
+```yaml
+egress:
+  decision:
+    model: clef
+    mode: shadow
+```
+
+The proxy needs `OLLAMA_API_KEY` or `OLLAMA_API_KEY_FILE`. Compose and Quadlet profiles with an
+Ollama Cloud credential reuse the agent's `ollama_api_key` secret. An absent `egress.decision`
+leaves review disabled. The proxy sends the pre-injection JSON state directly to Ollama Cloud. It
+excludes requests with marker scan failures, incomplete previews, trailers, or protocol upgrades
+from model calls. CONNECT handshakes and explicit raw tunnels keep their existing destination
+policy.
+
+The reviewer asks four questions and applies the Clef calibration cutoffs for sensitive disclosure
+(0.4781), credential exposure (0.5703), hateful content (0.2286), and concrete reputational risk
+(0.3159). A score at or above any cutoff holds the request. These cutoffs were fitted to synthetic
+examples. Shadow results on your own traffic are useful for assessing the rate of false holds.
+
+The proxy has built-in read rules for `nix-cache-info`, hash-named `.narinfo` metadata, and
+hash-named NARs on `cache.nixos.org`, the public flake registry, and the `nixpkgs-unstable` channel
+tarball and its versioned `releases.nixos.org` destination. Additional `egress.allow_reads` rules
+name an exact host and a regular expression matching the full escaped URL path. These rules apply to
+bodyless HTTPS `GET` and `HEAD` on port 443. The proxy drops `If-None-Match` and uses a fixed user
+agent for bypassed reads. Query strings, other unsupported headers, authentication, and matching
+request mutation rules keep the request on the normal review path. Destination and marker checks
+still apply. The proxy logs the matched rule name as `review_bypass`.
+
+In `enforce` mode the proxy requires the HTTP `Host` to match the reviewed destination and accepts
+GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. It supplies a fixed user agent and forwards a
+bounded set of supported headers and values. The same checks apply when forwarding an approved
+request. Unsupported metadata returns HTTP 403 with `decision_incomplete` and a reason. In `shadow`
+mode the proxy logs these decisions and uses the existing deterministic forwarding policy.
+Enforcement drops unmanaged `Time-Zone` headers before forwarding.
+
+A matched credential rule can supply an entire header through `set_header` or `set_basic_auth`. For
+`proxy.env` and `replace_placeholder`, use an optional `header` binding to match the full header
+value before substituting the credential. For example, an API-key provider might use
+`header: {name: X-Api-Key, value: '{placeholder}'}` and a cookie might use
+`header: {name: Cookie, value: 'session={placeholder}'}`. Existing header mappings without a binding
+accept an exact `Authorization` bearer or token placeholder in enforce mode. Custom credential
+headers use a binding. The proxy still applies destination and path rules before substitution.
+
+Each proxy allows four concurrent cloud reviews and starts up to two per second with an eight-call
+burst. In enforce mode, overload returns HTTP 503 with `decision_overloaded` and `Retry-After`.
+Provider failure or timeout also returns HTTP 503. The decision timeout is ten seconds. The
+`proxy egress review` log records the recommendation, flagged risks, duration, and provider token
+usage. Cloud review discloses the supplied state to Ollama. The reviewer assumes it has no
+independently verified consent to share private information.
+
+In the q15-web sidebar, **Approvals** shows a badge for new requests. Opening or refreshing the
+queue clears the badge for the requests shown. Select the ID reported by the exec tool to inspect
+the original method, destination, URL, headers, and body. **Approve and send once** forwards the
+saved request and shows the upstream HTTP status. **Discard request** removes it. Re-running the
+exec command starts a new review. Each hold is kept in proxy memory for ten minutes and is discarded
+on restart. Only model holds are eligible. Deterministic denies, scan failures and provider failures
+have no approval action. The approval channel uses the authenticated, sealed browser connection and
+a Unix socket shared by the agent and proxy. The saved request has no injected credentials. The
+proxy applies its normal credential rules and marker checks before sending it. A redirect is
+returned as an upstream status without being followed. If delivery cannot be confirmed, check the
+destination before retrying.
+
+After the operator resolves a hold, `exec_read` on the original session reports the proxy receipt,
+including the upstream HTTP status when the proxy got a response. The receipt is separate from shell
+stdout and stderr and contains no response body. The proxy retains the latest 256 outcomes in
+memory.
+
+The opt-in `TestOllamaEgressEvaluation` runs the production reviewer against labeled synthetic
+requests. It reports missed disclosures and other missed holds, false holds, latency, and token
+usage for each data split. The four-risk sets also report per-risk disagreements. Only the fixture
+request evidence goes to Ollama Cloud. Reference labels and rationales stay local, and the test does
+not forward any request to the destinations named in the fixtures. Cloud scores can change over
+time. The evaluation reports disagreements so operators can compare runs.
+
+```bash
+Q15_RUN_OLLAMA_REVIEW=1 \
+  OLLAMA_API_KEY_FILE="$PWD/deploy/compose/secrets/ollama_api_key" \
+  go test -C systems/proxy -v -count=1 ./internal/proxy -run '^TestOllamaEgressEvaluation$'
+```
+
 Example:
 
 ```yaml

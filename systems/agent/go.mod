@@ -64,6 +64,7 @@ require (
 	github.com/mailru/easyjson v0.7.7 // indirect
 	github.com/mfridman/interpolate v0.0.2 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
+	github.com/q15co/q15/libs/decision v0.0.0
 	github.com/sethvargo/go-retry v0.3.0 // indirect
 	github.com/tidwall/gjson v1.18.0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
@@ -98,3 +99,5 @@ replace github.com/q15co/q15/libs/exec-contract => ../../libs/exec-contract
 replace github.com/q15co/q15/libs/chat-contract => ../../libs/chat-contract
 
 replace github.com/q15co/q15/libs/proxy-contract => ../../libs/proxy-contract
+
+replace github.com/q15co/q15/libs/decision => ../../libs/decision

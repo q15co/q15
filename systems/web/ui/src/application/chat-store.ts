@@ -1,6 +1,6 @@
 import type { ChatState, Pending } from "../domain/chat";
 import type { ServerFrame } from "../domain/protocol";
-import type { Attachment, Page } from "../generated/protocol";
+import type { Attachment, EgressRequest, Page } from "../generated/protocol";
 import type { History, Media, Transport } from "./ports";
 
 import { reconcileHistory, reduceFrame } from "../domain/chat";
@@ -29,6 +29,7 @@ export class ChatStore {
   private refreshPending = false;
   private awaitingHistory = "0";
   private historyRetries = 0;
+  private egressRef: string | null = null;
   private historyRetry?: ReturnType<typeof setTimeout>;
 
   constructor(
@@ -74,13 +75,24 @@ export class ChatStore {
         error: (error) => this.update({ error }),
         connection: (connection) => {
           this.seenEvents.clear();
+          if (connection === "connected") this.transport.watchApprovals?.();
           const pending =
             connection === "reconnecting"
               ? this.state.pending.map((p): Pending =>
                   p.state === "sending" ? { ...p, state: "uncertain" } : p,
                 )
               : this.state.pending;
-          this.update({ connection, pending });
+          if (connection !== "connected" && this.egressRef !== null) {
+            this.egressRef = null;
+            this.update({
+              connection,
+              pending,
+              egressUnread: 0,
+              egress: { status: "unavailable" },
+            });
+          } else {
+            this.update({ connection, pending, egressUnread: 0 });
+          }
         },
       },
       () => this.state.cursor,
@@ -154,7 +166,40 @@ export class ChatStore {
     });
   }
 
+  egress(request: EgressRequest) {
+    if (this.transport.egress === undefined) {
+      this.update({ egress: { status: "disabled" } });
+      return;
+    }
+    const ref = crypto.randomUUID();
+    this.egressRef = ref;
+    this.update({ egress: null });
+    try {
+      this.transport.egress(request, ref);
+    } catch {
+      this.egressRef = null;
+      this.update({ egress: { status: "unavailable" } });
+    }
+  }
+
+  closeEgress() {
+    this.egressRef = null;
+    this.update({ egress: null });
+  }
+
   consume(value: ServerFrame) {
+    if (value.type === "egress.result") {
+      if (value.id === this.egressRef) {
+        this.egressRef = null;
+        this.update({ egress: value.payload });
+      }
+      return;
+    }
+    if (value.type === "error" && value.payload.ref === this.egressRef) {
+      this.egressRef = null;
+      this.update({ egress: { status: "unavailable" } });
+      return;
+    }
     if (value.seq !== "0" && value.type !== "snapshot") {
       if (this.seenEvents.has(value.id)) return;
       this.seenEvents.add(value.id);

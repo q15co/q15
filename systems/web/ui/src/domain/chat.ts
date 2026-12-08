@@ -1,4 +1,4 @@
-import type { Attachment, Message, Page, Part } from "../generated/protocol";
+import type { Attachment, EgressResult, Message, Page, Part } from "../generated/protocol";
 import type { ServerFrame } from "./protocol";
 
 import { compareSeq } from "./protocol";
@@ -29,6 +29,8 @@ export type Pending = Readonly<
     )
 >;
 export interface ChatState {
+  readonly egress?: EgressResult | null;
+  readonly egressUnread?: number;
   readonly connection: Connection;
   readonly messages: readonly ChatMessage[];
   readonly live: ChatMessage | null;
@@ -174,6 +176,10 @@ export function reduceFrame(state: Readonly<ChatState>, value: ServerFrame): Cha
       }
       break;
     }
+    case "egress.unread":
+      return { ...state, egressUnread: value.payload.count };
+    case "egress.result":
+      return state;
     case "notice":
       update({ notice: value.payload.text });
       break;

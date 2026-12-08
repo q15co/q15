@@ -9,6 +9,7 @@ require (
 )
 
 require (
+	github.com/q15co/q15/libs/decision v0.0.0
 	github.com/stretchr/testify v1.12.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/net v0.62.0 // indirect
@@ -19,3 +20,5 @@ require (
 )
 
 replace github.com/q15co/q15/libs/proxy-contract => ../../libs/proxy-contract
+
+replace github.com/q15co/q15/libs/decision => ../../libs/decision

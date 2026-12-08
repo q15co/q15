@@ -25,6 +25,13 @@ func ResolveRuntime(cfg Config) (Runtime, error) {
 	if err != nil {
 		return Runtime{}, err
 	}
+	var decisionAPIKey string
+	if egress.Decision != nil {
+		decisionAPIKey, err = resolveSecretEnvValue("OLLAMA_API_KEY")
+		if err != nil {
+			return Runtime{}, fmt.Errorf("egress.decision: %w", err)
+		}
+	}
 
 	secretAliases, err := cfg.Proxy.NormalizedSecrets()
 	if err != nil {
@@ -72,6 +79,7 @@ func ResolveRuntime(cfg Config) (Runtime, error) {
 		EnvValues:            envValues,
 		Rules:                rules,
 		Egress:               egress,
+		DecisionAPIKey:       decisionAPIKey,
 		PolicyRevision:       revision,
 	}, nil
 }
@@ -115,6 +123,7 @@ func resolveProxyRuleRuntime(
 			Placeholder: placeholder,
 			Secret:      env.Secret,
 			In:          append([]string(nil), env.In...),
+			Header:      env.Header,
 		}
 		for _, ruleName := range env.Rules {
 			idx, ok := ruleIndexByName[ruleName]

@@ -150,6 +150,7 @@ type Refusal struct {
 	Destination   string                 `protobuf:"bytes,1,opt,name=destination,proto3" json:"destination,omitempty"`
 	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	Rule          string                 `protobuf:"bytes,3,opt,name=rule,proto3" json:"rule,omitempty"`
+	ApprovalId    string                 `protobuf:"bytes,4,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -201,6 +202,13 @@ func (x *Refusal) GetCode() string {
 func (x *Refusal) GetRule() string {
 	if x != nil {
 		return x.Rule
+	}
+	return ""
+}
+
+func (x *Refusal) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
 	}
 	return ""
 }
@@ -367,11 +375,13 @@ const file_q15_proxy_v1_proxy_proto_rawDesc = "" +
 	"\vtrace_token\x18\x01 \x01(\tR\n" +
 	"traceToken\"I\n" +
 	"\x14TakeRefusalsResponse\x121\n" +
-	"\brefusals\x18\x01 \x03(\v2\x15.q15.proxy.v1.RefusalR\brefusals\"S\n" +
+	"\brefusals\x18\x01 \x03(\v2\x15.q15.proxy.v1.RefusalR\brefusals\"t\n" +
 	"\aRefusal\x12 \n" +
 	"\vdestination\x18\x01 \x01(\tR\vdestination\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
-	"\x04rule\x18\x03 \x01(\tR\x04rule\"A\n" +
+	"\x04rule\x18\x03 \x01(\tR\x04rule\x12\x1f\n" +
+	"\vapproval_id\x18\x04 \x01(\tR\n" +
+	"approvalId\"A\n" +
 	"\x11RuntimeCapability\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aenabled\x18\x02 \x01(\bR\aenabled\"\xe3\x03\n" +

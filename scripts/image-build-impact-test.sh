@@ -31,6 +31,8 @@ assert_impact '{"agent":true,"exec":false,"proxy":false,"web":true,"ui":false}' 
 	'libs/chat-contract/proto/q15/chat/v1/chat.proto'
 assert_impact '{"agent":false,"exec":true,"proxy":true,"web":false,"ui":false}' \
 	'libs/proxy-contract/proto/q15/proxy/v1/proxy.proto'
+assert_impact '{"agent":true,"exec":false,"proxy":true,"web":false,"ui":false}' \
+	'libs/decision/systemone/client.go'
 assert_impact '{"agent":true,"exec":true,"proxy":true,"web":true,"ui":false}' \
 	'go.work'
 assert_impact '{"agent":true,"exec":true,"proxy":true,"web":true,"ui":true}' \
@@ -59,5 +61,8 @@ assert_impact '{"agent":false,"exec":false,"proxy":false,"web":false,"ui":true}'
 	'Makefile'
 assert_impact '{"agent":true,"exec":false,"proxy":false,"web":true,"ui":true}' \
 	'libs/chat-contract/browser/protocol/testdata/frames.json'
+
+assert_impact '{"agent":true,"exec":true,"proxy":true,"web":false,"ui":true}' \
+	'libs/proxy-contract/approval/approval.go'
 
 printf 'image build impact tests passed\n'

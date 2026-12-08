@@ -44,6 +44,9 @@ yq -o=json '.' compose.yaml | jq -e '
 yq -o=json '.' compose.yaml | jq -e '
 	([.services | to_entries[] | select(any(.value.volumes[]?; .source == "q15_bridge")) | .key] | sort) == ["q15-agent", "q15-web"] and
 	([.services | to_entries[] | select(any(.value.volumes[]?; .source == "q15_web_state")) | .key] | sort) == ["q15-web"] and
+	([.services | to_entries[] | select(any(.value.volumes[]?; .source == "q15_egress_approval")) | .key] | sort) == ["q15-agent", "q15-proxy"] and
+	([.services["q15-agent"].volumes[] | select(.source == "q15_egress_approval") | [.target, .read_only]]) == [["/run/q15-egress", true]] and
+	([.services["q15-proxy"].volumes[] | select(.source == "q15_egress_approval") | [.target, (.read_only // false)]]) == [["/run/q15-egress", false]] and
 	.services["q15-web"].environment.Q15_WEB_STATE_DIR == "/var/lib/q15-web" and
 	(.services["q15-web"].environment | has("Q15_WEB_TOKEN") | not) and
 	([.services["q15-web"].volumes[] | select(.source == "q15_web_state") | .target]) == ["/var/lib/q15-web"] and

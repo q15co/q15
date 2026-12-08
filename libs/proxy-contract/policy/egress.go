@@ -15,10 +15,24 @@ import (
 
 // Egress configures destination rules and outbound request scanning.
 type Egress struct {
-	Deny         []DenyRule   `yaml:"deny,omitempty"`
-	Tunnel       []TunnelRule `yaml:"tunnel,omitempty"`
-	MarkersFile  string       `yaml:"markers_file,omitempty"`
-	MaxBodyBytes int64        `yaml:"max_body_bytes,omitempty"`
+	Deny         []DenyRule      `yaml:"deny,omitempty"`
+	AllowReads   []ReadAllowRule `yaml:"allow_reads,omitempty"    json:",omitempty"`
+	Tunnel       []TunnelRule    `yaml:"tunnel,omitempty"`
+	MarkersFile  string          `yaml:"markers_file,omitempty"`
+	MaxBodyBytes int64           `yaml:"max_body_bytes,omitempty"`
+	Decision     *Decision       `yaml:"decision,omitempty"       json:",omitempty"`
+}
+
+// Review modes determine whether a recommendation affects forwarding.
+const (
+	DecisionShadow  = "shadow"
+	DecisionEnforce = "enforce"
+)
+
+// Decision selects the model and whether its recommendations affect forwarding.
+type Decision struct {
+	Model string `yaml:"model"`
+	Mode  string `yaml:"mode"`
 }
 
 // DenyRule matches HTTP requests and CONNECT destinations.
@@ -36,6 +50,23 @@ type TunnelRule struct {
 	Reason string `yaml:"reason"`
 }
 
+// ReadAllowRule skips model review for narrowly matched HTTPS reads.
+type ReadAllowRule struct {
+	Name      string `yaml:"name"`
+	Host      string `yaml:"host"`
+	MatchPath string `yaml:"match_path"`
+	path      *regexp.Regexp
+}
+
+// MatchesPath matches the full escaped path after the rule has been normalized.
+func (r ReadAllowRule) MatchesPath(path string) bool {
+	if r.path == nil {
+		return false
+	}
+	match := r.path.FindStringIndex(path)
+	return match != nil && match[0] == 0 && match[1] == len(path)
+}
+
 var (
 	egressNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 	dnsLabelRE   = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$`)
@@ -50,7 +81,18 @@ func (e Egress) Normalize() (Egress, error) {
 		)
 	}
 	normalized := Egress{MarkersFile: e.MarkersFile, MaxBodyBytes: e.MaxBodyBytes}
-	names := make(map[string]struct{}, len(e.Deny)+len(e.Tunnel))
+	if e.Decision != nil {
+		decision := *e.Decision
+		decision.Model = strings.TrimSpace(decision.Model)
+		if decision.Model == "" {
+			return Egress{}, fmt.Errorf("egress.decision.model is required")
+		}
+		if decision.Mode != DecisionShadow && decision.Mode != DecisionEnforce {
+			return Egress{}, fmt.Errorf("egress.decision.mode must be shadow or enforce")
+		}
+		normalized.Decision = &decision
+	}
+	names := make(map[string]struct{}, len(e.Deny)+len(e.Tunnel)+len(e.AllowReads))
 	for i, rule := range e.Deny {
 		rule, err := normalizeDenyRule(rule)
 		if err != nil {
@@ -60,6 +102,16 @@ func (e Egress) Normalize() (Egress, error) {
 			return Egress{}, fmt.Errorf("egress.deny[%d]: %w", i, err)
 		}
 		normalized.Deny = append(normalized.Deny, rule)
+	}
+	for i, rule := range e.AllowReads {
+		rule, err := normalizeReadAllowRule(rule)
+		if err != nil {
+			return Egress{}, fmt.Errorf("egress.allow_reads[%d]: %w", i, err)
+		}
+		if err := addEgressName(names, rule.Name); err != nil {
+			return Egress{}, fmt.Errorf("egress.allow_reads[%d]: %w", i, err)
+		}
+		normalized.AllowReads = append(normalized.AllowReads, rule)
 	}
 	tunnels := make(map[string]struct{}, len(e.Tunnel))
 	for i, rule := range e.Tunnel {
@@ -78,6 +130,26 @@ func (e Egress) Normalize() (Egress, error) {
 		normalized.Tunnel = append(normalized.Tunnel, rule)
 	}
 	return normalized, nil
+}
+
+func normalizeReadAllowRule(rule ReadAllowRule) (ReadAllowRule, error) {
+	rule.Name = strings.TrimSpace(rule.Name)
+	host, err := CanonicalDestinationHost(strings.TrimSpace(rule.Host))
+	if err != nil {
+		return ReadAllowRule{}, fmt.Errorf("host: %w", err)
+	}
+	rule.Host = host
+	if len(rule.MatchPath) > 512 || !strings.HasPrefix(rule.MatchPath, "/") {
+		return ReadAllowRule{}, fmt.Errorf(
+			"match_path must start with / and contain at most 512 bytes",
+		)
+	}
+	rule.path, err = regexp.Compile(rule.MatchPath)
+	if err != nil {
+		return ReadAllowRule{}, fmt.Errorf("match_path: %w", err)
+	}
+	rule.path.Longest()
+	return rule, nil
 }
 
 func normalizeDenyRule(rule DenyRule) (DenyRule, error) {

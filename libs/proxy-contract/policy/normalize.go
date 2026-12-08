@@ -85,6 +85,7 @@ func (p Proxy) NormalizedRules() []ProxyRule {
 						Placeholder: strings.TrimSpace(repl.Placeholder),
 						Secret:      strings.ToLower(strings.TrimSpace(repl.Secret)),
 						In:          normalizeList(repl.In, true),
+						Header:      normalizeCredentialHeader(repl.Header),
 					},
 				)
 			}
@@ -110,6 +111,7 @@ func (p Proxy) NormalizedEnv() []ProxyEnv {
 			Secret: strings.ToLower(strings.TrimSpace(env.Secret)),
 			Rules:  normalizeList(env.Rules, false),
 			In:     normalizeList(env.In, true),
+			Header: normalizeCredentialHeader(env.Header),
 		}
 		if len(normalized.In) == 0 {
 			normalized.In = []string{"header"}
@@ -117,6 +119,16 @@ func (p Proxy) NormalizedEnv() []ProxyEnv {
 		out = append(out, normalized)
 	}
 	return out
+}
+
+func normalizeCredentialHeader(header *ProxyCredentialHeader) *ProxyCredentialHeader {
+	if header == nil {
+		return nil
+	}
+	return &ProxyCredentialHeader{
+		Name:  textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(header.Name)),
+		Value: strings.TrimSpace(header.Value),
+	}
 }
 
 // normalizeList trims each entry, drops the empty ones and drops repeats,

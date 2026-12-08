@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -21,7 +23,7 @@ import (
 )
 
 func TestEgressDefaultMITMWithEmptyRules(t *testing.T) {
-	const path = "/inspect"
+	const path = "/nix-store/cache-object.nar.xz"
 	const payload = "request body"
 	upstream := httptest.NewTLSServer(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +65,106 @@ func TestEgressDefaultMITMWithEmptyRules(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK || string(body) != payload || err != nil {
 		t.Fatalf("response = %s, body = %q, error = %v", resp.Status, body, err)
+	}
+}
+
+func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
+	log := captureScanLog(t)
+	const (
+		pathSecret      = "client-path-secret"
+		placeholder     = "client-placeholder"
+		secret          = "injected-path-secret-value"
+		payload         = "body-secret café"
+		query           = "query-secret"
+		originalQuery   = query + placeholder
+		cookie          = "session=managed-cookie"
+		authPlaceholder = "authorization-placeholder"
+		authSecret      = "injected-authorization-value"
+		apiPlaceholder  = "client-api-placeholder"
+		apiKey          = "managed-api-key"
+		incomingPath    = "/" + pathSecret + "/" + placeholder + ".narinfo"
+		rewritten       = "/" + pathSecret + "/" + secret + ".narinfo"
+	)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != payload || r.URL.Path != rewritten ||
+			r.URL.RawQuery != "token="+query+secret || r.Header.Get("Cookie") != cookie ||
+			r.Header.Get("Authorization") != "Bearer "+authSecret ||
+			r.Header.Get("X-API-Key") != apiKey {
+			t.Error("upstream did not receive the expected request")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	host, port := targetHostPort(t, upstream.Listener.Addr())
+	var reviews atomic.Int32
+	server, err := startTestProxy(t.Context(), t, Config{
+		Egress: policy.Egress{
+			MaxBodyBytes: int64(len(payload)),
+			Decision:     &policy.Decision{Mode: policy.DecisionEnforce, Model: "review-test"},
+		},
+		Reviewer: reviewerFunc(func(_ context.Context, input ReviewInput) (ReviewResult, error) {
+			reviews.Add(1)
+			if input.Host != host || input.Port != port ||
+				input.Path != "/"+pathSecret+"/[managed credential].narinfo" ||
+				input.Query.Get(
+					"token",
+				) != query+"[managed credential]" || input.BodyText != payload {
+				t.Error("reviewer did not receive the request before credential injection")
+			}
+			encoded, err := json.Marshal(input)
+			if err != nil {
+				return ReviewResult{}, err
+			}
+			for _, value := range []string{placeholder, secret, cookie, authPlaceholder, authSecret, apiPlaceholder, apiKey} {
+				if strings.Contains(string(encoded), value) {
+					t.Error("decision input includes a proxy credential or request header value")
+				}
+			}
+			return ReviewResult{Recommendation: ReviewAllow}, nil
+		}),
+		SecretValues: map[string]string{"path": secret, "auth": authSecret, "api": apiKey},
+		Rules: []Rule{{
+			MatchHosts: []string{host},
+			SetHeader:  map[string]string{"Cookie": cookie},
+			ReplacePlaceholder: []PlaceholderReplacement{{
+				Placeholder: placeholder, Secret: "path", In: []string{"path", "query"},
+			}, {
+				Placeholder: authPlaceholder, Secret: "auth", In: []string{"header"},
+			}, {
+				Placeholder: apiPlaceholder, Secret: "api", In: []string{"header"},
+				Header: &policy.ProxyCredentialHeader{Name: "X-Api-Key", Value: "{placeholder}"},
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newProxyClient(t, server)
+	t.Cleanup(client.CloseIdleConnections)
+	req := newScanRequest(
+		t, upstream.URL+incomingPath+"?token="+originalQuery, strings.NewReader(payload),
+	)
+	req.Header.Set("Authorization", "Bearer "+authPlaceholder)
+	req.Header.Set("X-API-Key", apiPlaceholder)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("upstream response = %s, want 204", resp.Status)
+	}
+	entry := log.take()
+	for _, value := range []string{pathSecret, placeholder, secret, payload, query, cookie, authPlaceholder, authSecret, apiPlaceholder, apiKey} {
+		if strings.Contains(entry, value) {
+			t.Error("egress log includes a request secret")
+		}
+	}
+	oversize := newScanRequest(t, upstream.URL, strings.NewReader(payload+"x"))
+	assertScanBlock(t, client, oversize, blockOversize)
+	if got := reviews.Load(); got != 1 {
+		t.Errorf("review calls = %d, want 1", got)
 	}
 }
 

@@ -1,11 +1,13 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { History, Transport, TransportEvents } from "./application/ports";
+import type { EgressRequest } from "./generated/protocol";
 
 import { App } from "./app";
 import { ChatStore } from "./application/chat-store";
+import { EgressApproval } from "./components/egress-approval";
 import { MotionProvider } from "./components/ui/motion";
 import { useMotionPreference } from "./components/ui/motion-preference";
 import { parseFrame, parsePage } from "./domain/protocol";
@@ -61,11 +63,214 @@ function setup(
   };
 }
 
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
 function MotionReadout() {
   return <span>{useMotionPreference() ? "Motion reduced" : "Motion enabled"}</span>;
 }
 
 describe("app lifecycle and interaction", () => {
+  it("inspects and resolves a held request outside chat", async () => {
+    const { store, transport, events } = setup();
+    const egress = vi.fn<(request: EgressRequest, ref: string) => void>();
+    transport.egress = egress;
+    render(
+      <MotionProvider>
+        <App store={store} />
+      </MotionProvider>,
+    );
+    await waitFor(() => expect(store.getSnapshot().loadingHistory).toBe(false));
+    const emit = (payload: unknown, ref = required(egress.mock.lastCall)[1]) => {
+      act(() => store.consume(parseFrame(JSON.stringify(frame("egress.result", payload, ref)))));
+    };
+    const entry = {
+      id: "hold-id",
+      method: "POST",
+      destination: "tickets.example:443",
+      risks: ["sensitive_disclosure"],
+      expires_at: "2026-03-14T11:00:00Z",
+    };
+    const remaining = { ...entry, id: "other-hold", destination: "tickets-2.example:443" };
+    const draft = screen.getByRole("textbox", { name: "Message q15" });
+    fireEvent.change(draft, { target: { value: "A chat draft" } });
+    const navigation = screen.getByRole("complementary", { name: "Workspace navigation" });
+    act(() => store.consume(parseFrame(JSON.stringify(frame("egress.unread", { count: 2 })))));
+    fireEvent.click(within(navigation).getByRole("button", { name: "Approvals, 2 unread" }));
+    expect(egress).toHaveBeenLastCalledWith({ action: "view" }, expect.any(String));
+    act(() => store.consume(parseFrame(JSON.stringify(frame("egress.unread", { count: 0 })))));
+    expect(within(navigation).getByRole("button", { name: /^Approvals$/u })).toBeDefined();
+    expect(screen.getByRole("heading", { name: "Approvals", level: 1 })).toBe(
+      document.activeElement,
+    );
+    expect(screen.queryByRole("textbox", { name: "Message q15" })).toBeNull();
+    expect(screen.getByText("Waiting for the proxy…")).toBeDefined();
+    emit({ status: "expired" }, "unrelated");
+    expect(screen.getByText("Waiting for the proxy…")).toBeDefined();
+    emit({ status: "pending", pending: [entry] });
+    click("POST tickets.example:443");
+    expect(egress).toHaveBeenLastCalledWith(
+      { action: "inspect", id: "hold-id" },
+      expect.any(String),
+    );
+    const details = {
+      entry,
+      url: "https://tickets.example/issue",
+      headers: ["Accept: */*"],
+      body: "Synthetic private note",
+    };
+    emit({ status: "details", details });
+    expect(screen.getByText(/Synthetic private note/u)).toBeDefined();
+    expect(screen.getByRole("heading", { name: "tickets.example:443" })).toBe(
+      document.activeElement,
+    );
+    expect(screen.getByText("Sensitive disclosure")).toBeDefined();
+    expect(screen.getByText("Request headers")).toBeDefined();
+    click("Back to queue");
+    expect(egress).toHaveBeenLastCalledWith({ action: "view" }, expect.any(String));
+    expect(
+      egress.mock.calls.some(
+        ([request]) => request.action === "approve" || request.action === "deny",
+      ),
+    ).toBe(false);
+    emit({ status: "pending", pending: [entry] });
+    expect(screen.getByRole("button", { name: "POST tickets.example:443" })).toBe(
+      document.activeElement,
+    );
+    click("POST tickets.example:443");
+    emit({ status: "details", details });
+    click("Approve and send once");
+    expect(egress).toHaveBeenLastCalledWith(
+      { action: "approve", id: "hold-id" },
+      expect.any(String),
+    );
+    emit({ status: "sent", upstream_status: 201 });
+    expect(screen.getByText(/destination returned HTTP 201/u)).toBeDefined();
+    expect(screen.getByRole("button", { name: "Back to queue" })).toBe(document.activeElement);
+    click("Back to queue");
+    expect(egress).toHaveBeenLastCalledWith({ action: "view" }, expect.any(String));
+    emit({ status: "pending", pending: [remaining] });
+    expect(screen.getByRole("heading", { name: "Pending requests" })).toBe(document.activeElement);
+    expect(screen.queryByRole("button", { name: "POST tickets.example:443" })).toBeNull();
+    click("POST tickets-2.example:443");
+    emit({ status: "details", details: { ...details, entry: remaining } });
+    click("Discard request");
+    expect(egress).toHaveBeenLastCalledWith(
+      { action: "deny", id: "other-hold" },
+      expect.any(String),
+    );
+    emit({ status: "denied" });
+    expect(screen.getByText("Request discarded.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Back to queue" })).toBe(document.activeElement);
+    click("Back to queue");
+    expect(egress).toHaveBeenLastCalledWith({ action: "view" }, expect.any(String));
+    emit({ status: "pending", pending: [] });
+    expect(screen.getByText("No requests are waiting for approval.")).toBeDefined();
+    click("Refresh list");
+    act(() => required(events[0]).connection("reconnecting"));
+    expect(screen.getByText(/Could not get the approval result/u)).toBeDefined();
+    fireEvent.click(within(navigation).getByRole("link", { name: "Chat" }));
+    expect(screen.queryByRole("region", { name: "Approvals" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message q15" })).toHaveProperty(
+      "value",
+      "A chat draft",
+    );
+    expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["pending", "No requests are waiting"],
+    ["expired", "expired or was already resolved"],
+    ["blocked", "network policy blocked"],
+    ["delivery_unknown", "did not confirm delivery"],
+    ["sent", "returned HTTP unknown"],
+  ])("announces the held request status %s", async (status, message) => {
+    const { store, transport } = setup();
+    const egress = vi.fn<(request: EgressRequest, ref: string) => void>();
+    transport.egress = egress;
+    render(
+      <MotionProvider>
+        <App store={store} />
+      </MotionProvider>,
+    );
+    await waitFor(() => expect(store.getSnapshot().loadingHistory).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Approvals" }));
+    const ref = required(egress.mock.lastCall)[1];
+    act(() => store.consume(parseFrame(JSON.stringify(frame("egress.result", { status }, ref)))));
+    expect(screen.getByText(new RegExp(message, "u"))).toBeDefined();
+  });
+
+  it("shows when egress approval is disabled and surfaces channel errors", async () => {
+    const { store, transport } = setup();
+    render(
+      <MotionProvider>
+        <App store={store} />
+      </MotionProvider>,
+    );
+    await waitFor(() => expect(store.getSnapshot().loadingHistory).toBe(false));
+    click("Approvals");
+    expect(screen.getByText(/approval is disabled/u)).toBeDefined();
+    const egress = vi.fn<(request: EgressRequest, ref: string) => void>();
+    transport.egress = egress;
+    egress.mockImplementationOnce(() => {
+      throw new Error("disconnected");
+    });
+    click("Refresh list");
+    expect(screen.getByText(/Could not get the approval result/u)).toBeDefined();
+    click("Refresh list");
+    const ref = required(egress.mock.lastCall)[1];
+    act(() =>
+      store.consume(parseFrame(JSON.stringify(frame("error", { code: "seal_failed", ref })))),
+    );
+    expect(screen.getByText(/Could not get the approval result/u)).toBeDefined();
+    click("Refresh list");
+    const next = required(egress.mock.lastCall)[1];
+    act(() =>
+      store.consume(
+        parseFrame(
+          JSON.stringify(frame("egress.result", { status: "pending", pending: [] }, next)),
+        ),
+      ),
+    );
+    expect(screen.getByText(/No requests are waiting/u)).toBeDefined();
+  });
+
+  it("keeps controls usable while request results update in place", () => {
+    const submit = vi.fn<(request: EgressRequest) => void>();
+    const pending = { status: "pending" };
+    const details = {
+      status: "details",
+      details: {
+        entry: {
+          id: "head-review",
+          method: "HEAD",
+          destination: "tickets.example:443",
+          risks: ["future_risk"],
+          expires_at: "invalid date",
+        },
+        url: "https://tickets.example/issue",
+        headers: [],
+        body: "",
+      },
+    };
+    const panel = (status: typeof pending | typeof details | null) => (
+      <MotionProvider>
+        <EgressApproval result={status} submit={submit} />
+      </MotionProvider>
+    );
+    const { rerender } = render(panel(null));
+    rerender(panel(pending));
+    rerender(panel(pending));
+    click("Refresh list");
+    expect(submit).toHaveBeenLastCalledWith({ action: "view" });
+    rerender(panel(details));
+    expect(screen.getByText("This request has no body.")).toBeDefined();
+    expect(screen.getByText("future risk")).toBeDefined();
+    expect(screen.getByText("Expiry unavailable")).toBeDefined();
+    click("Back to queue");
+    rerender(panel(pending));
+    expect(screen.getByRole("heading", { name: "Pending requests" })).toBe(document.activeElement);
+  });
+
   it("shows expired sessions and a sign-in link, and reports a failed logout", async () => {
     const { store, events } = setup();
     const onLogout = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("offline"));

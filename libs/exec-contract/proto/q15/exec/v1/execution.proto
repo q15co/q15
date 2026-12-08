@@ -84,6 +84,7 @@ message ProxyRefusal {
   string destination = 1;
   string code = 2;
   string rule = 3;
+  string approval_id = 4;
 }
 
 message StartSessionRequest {

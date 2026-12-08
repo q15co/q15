@@ -81,7 +81,8 @@ func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
 		t.Fatalf("ProxyPolicy() error = %v", err)
 	}
 	if got.SchemaVersion != want.SchemaVersion || len(got.Egress.Deny) != len(want.Egress.Deny) ||
-		len(got.Egress.Tunnel) != len(want.Egress.Tunnel) {
+		len(got.Egress.Tunnel) != len(want.Egress.Tunnel) ||
+		!slices.Equal(got.Egress.AllowReads, want.Egress.AllowReads) {
 		t.Fatalf("rendered egress = %#v, shipped egress = %#v", got.Egress, want.Egress)
 	}
 
@@ -114,10 +115,12 @@ func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
 		t.Fatalf("rendered env = %#v, shipped env = %#v", got.Proxy.Env, want.Proxy.Env)
 	}
 	for i := range got.Proxy.Env {
+		gotHeader, wantHeader := got.Proxy.Env[i].Header, want.Proxy.Env[i].Header
 		if got.Proxy.Env[i].Name != want.Proxy.Env[i].Name ||
 			got.Proxy.Env[i].Secret != want.Proxy.Env[i].Secret ||
 			!slices.Equal(got.Proxy.Env[i].Rules, want.Proxy.Env[i].Rules) ||
-			!slices.Equal(got.Proxy.Env[i].In, want.Proxy.Env[i].In) {
+			!slices.Equal(got.Proxy.Env[i].In, want.Proxy.Env[i].In) ||
+			gotHeader != nil || wantHeader != nil {
 			t.Fatalf(
 				"rendered env[%d] = %#v, shipped = %#v",
 				i,

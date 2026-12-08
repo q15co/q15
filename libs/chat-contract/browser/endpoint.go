@@ -24,18 +24,20 @@ type backend interface {
 
 // Endpoint keeps content keys, projections and drafts on the agent side of the relay.
 type Endpoint struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	service    backend
-	registry   *registry
-	sessionsMu sync.Mutex
-	sessions   map[string]*session
-	channelsMu sync.Mutex
-	channels   map[string]*socketConn
-	wg         sync.WaitGroup
-	workMu     sync.Mutex
-	closing    bool
-	once       sync.Once
+	ctx          context.Context
+	cancel       context.CancelFunc
+	service      backend
+	egress       func(context.Context, string, string) any
+	egressUnread func(context.Context, func(int) bool) error
+	registry     *registry
+	sessionsMu   sync.Mutex
+	sessions     map[string]*session
+	channelsMu   sync.Mutex
+	channels     map[string]*socketConn
+	wg           sync.WaitGroup
+	workMu       sync.Mutex
+	closing      bool
+	once         sync.Once
 }
 
 func newEndpoint(service backend) *Endpoint {

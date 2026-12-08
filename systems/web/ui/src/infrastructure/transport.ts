@@ -1,5 +1,5 @@
 import type { Transport, TransportEvents } from "../application/ports";
-import type { Attachment, Frame } from "../generated/protocol";
+import type { Attachment, EgressRequest, Frame } from "../generated/protocol";
 
 import { parseFrameValue, parseWireFrame } from "../domain/protocol";
 import { MaxClientFrameBytes } from "../generated/protocol";
@@ -172,36 +172,43 @@ export class SocketTransport implements Transport {
   }
 
   send(text: string, clientID: string, parts: readonly Attachment[] = []) {
-    if (!this.ready) throw new Error("Wait for chat to reconnect. Your draft is still here.");
-    // Never replay a send after reconnect: client_msg_id is correlation, not idempotency.
-    const socket = this.socket;
-    const generation = this.generation;
-    this.outgoing = this.outgoing
-      .then(() => this.sendSealed(text, clientID, parts, socket, generation))
-      .catch(() => {
-        if (!this.stopped)
-          this.events?.frame(
-            parseFrameValue(frame("error", { code: "seal_failed", ref: clientID })),
-          );
-      });
-  }
-
-  private async sendSealed(
-    text: string,
-    clientID: string,
-    parts: readonly Attachment[],
-    socket: SocketLike | undefined,
-    generation: number,
-  ) {
-    const sealed = await this.content.wrap(
+    this.sendSealed(
       clientFrame(
         "msg.send",
         { client_msg_id: clientID, text, ...(parts.length === 0 ? {} : { parts: [...parts] }) },
         clientID,
       ),
     );
-    if (generation !== this.generation || socket !== this.socket || this.stopped)
+  }
+
+  egress(request: EgressRequest, ref: string) {
+    this.sendSealed(clientFrame("egress.request", request, ref));
+  }
+
+  watchApprovals() {
+    this.sendSealed(clientFrame("egress.request", { action: "watch" }), false);
+  }
+
+  private sendSealed(value: Frame, reportError = true) {
+    if (!this.ready) throw new Error("Wait for chat to reconnect. Your draft is still here.");
+    // Never replay an operation if the connection dropped before it was acknowledged.
+    const socket = this.socket;
+    const generation = this.generation;
+    this.outgoing = this.outgoing
+      .then(() => this.writeSealed(value, generation, socket))
+      .catch(() => {
+        if (!this.stopped && reportError)
+          this.events?.frame(
+            parseFrameValue(frame("error", { code: "seal_failed", ref: value.id })),
+          );
+      });
+  }
+
+  private async writeSealed(value: Frame, generation: number, socket: SocketLike | undefined) {
+    const sealed = await this.content.wrap(value);
+    if (generation !== this.generation || socket !== this.socket || this.stopped) {
       throw new Error("Chat disconnected before the message was sent.");
+    }
     this.write(sealed);
     this.refreshContent();
   }

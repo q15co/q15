@@ -43,3 +43,31 @@ func TestEgressRejectsIncompleteOrBroadTunnel(t *testing.T) {
 		}
 	}
 }
+
+func TestReadAllowRuleRequiresExactHostAndFullPath(t *testing.T) {
+	egress := Egress{
+		AllowReads: []ReadAllowRule{
+			{Name: "catalog", Host: "PACKAGES.EXAMPLE.", MatchPath: `/catalog|/catalog/index`},
+		},
+	}
+	normalized, err := egress.Normalize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := normalized.AllowReads[0]
+	if rule.Host != "packages.example" || !rule.MatchesPath("/catalog/index") ||
+		!rule.MatchesPath("/catalog") ||
+		rule.MatchesPath("/catalog/other") ||
+		rule.MatchesPath("/ignored/catalog") {
+		t.Fatalf("unexpected read allow rule: %+v", rule)
+	}
+	for _, broken := range []ReadAllowRule{
+		{Name: "wildcard", Host: "*.example", MatchPath: `/catalog`},
+		{Name: "unbounded", Host: "packages.example", MatchPath: `.*`},
+		{Name: "broken", Host: "packages.example", MatchPath: `/(`},
+	} {
+		if _, err := (Egress{AllowReads: []ReadAllowRule{broken}}).Normalize(); err == nil {
+			t.Fatalf("accepted invalid allow rule: %+v", broken)
+		}
+	}
+}

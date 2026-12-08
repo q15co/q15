@@ -93,43 +93,37 @@ type inspectionFailure struct {
 	coding   string
 }
 
-func (s bodyScanner) scan(req *http.Request) scanResult {
+func (s bodyScanner) bufferBody(req *http.Request) ([]byte, error) {
+	if req.Body == nil || req.Body == http.NoBody {
+		return nil, nil
+	}
+	body, err := readScanBytes(req.Body, s.maxBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	_ = req.Body.Close()
+	req.Body = http.NoBody
+	if len(body) != 0 {
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	req.ContentLength = int64(len(body))
+	if len(req.Trailer) == 0 {
+		req.TransferEncoding = nil
+	}
+	return body, nil
+}
+
+func (s bodyScanner) scan(req *http.Request, body []byte) scanResult {
 	scan := scanResult{scanner: s, decodedRemaining: s.maxBodyBytes}
 	if requestsProtocolUpgrade(req.Header) {
 		scan.flag(anomalyUpgrade)
-	}
-	hasBody := req.Body != nil && req.Body != http.NoBody
-	var body []byte
-	if hasBody {
-		var err error
-		body, err = readScanBytes(req.Body, s.maxBodyBytes)
-		switch {
-		case errors.Is(err, errScanOversize):
-			scan.reason = blockOversize
-		case err != nil:
-			scan.reason = blockUnreadable
-		}
-		if err != nil {
-			scan.location = "body"
-			scan.bodyIncomplete = true
-			return scan
-		}
-		_ = req.Body.Close()
-		req.Body = http.NoBody
-		if len(body) != 0 {
-			req.Body = io.NopCloser(bytes.NewReader(body))
-		}
-		req.ContentLength = int64(len(body))
-		if len(req.Trailer) == 0 {
-			req.TransferEncoding = nil
-		}
 	}
 	if !requestMetadataFits(req) {
 		scan.reason, scan.location = blockOversize, "request_metadata"
 		return scan
 	}
 	scan.match([]byte(req.Method), "method")
-	if hasBody {
+	if body != nil {
 		scan.scanBody(body, req.Header, 0, "body")
 	}
 	scan.scanEscaped([]byte(req.URL.RawQuery), 0, "query", true)
@@ -539,12 +533,9 @@ func (s *scanResult) scanValue(data []byte, depth int, location string) {
 				return
 			}
 		}
-		encoding := base64.RawStdEncoding
-		if bytes.ContainsAny(token, "-_") {
-			if bytes.ContainsAny(token, "+/") {
-				continue
-			}
-			encoding = base64.RawURLEncoding
+		encoding := rawBase64TokenEncoding(token)
+		if encoding == nil {
+			continue
 		}
 		size := encoding.DecodedLen(len(token))
 		if len(token)%4 == 1 || size < s.scanner.minimumMatch {
@@ -561,6 +552,16 @@ func (s *scanResult) scanValue(data []byte, depth int, location string) {
 			}
 		}
 	}
+}
+
+func rawBase64TokenEncoding(token []byte) *base64.Encoding {
+	if !bytes.ContainsAny(token, "-_") {
+		return base64.RawStdEncoding
+	}
+	if bytes.ContainsAny(token, "+/") {
+		return nil
+	}
+	return base64.RawURLEncoding
 }
 
 func isBase64Byte(b byte) bool {

@@ -50,6 +50,7 @@ type Runtime struct {
 	EnvValues            map[string]string
 	Rules                []ProxyRule
 	Egress               policy.Egress
+	DecisionAPIKey       string
 	PolicyRevision       string
 }
 
