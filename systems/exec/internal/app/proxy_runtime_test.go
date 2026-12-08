@@ -79,6 +79,7 @@ func TestBootstrapProxyRuntimeSucceeds(t *testing.T) {
 	assertContainsEnv(t, profile.Env, "http_proxy", "http://proxy:8080")
 	assertContainsEnv(t, profile.Env, "NO_PROXY", "localhost,127.0.0.1")
 	assertContainsEnv(t, profile.Env, "NODE_USE_ENV_PROXY", "1")
+	assertContainsEnv(t, profile.Env, "AGENT_BROWSER_PROXY", "http://proxy:8080")
 
 	caPath := envValue(profile.Env, "SSL_CERT_FILE")
 	if caPath == "" {
@@ -103,10 +104,21 @@ func TestBootstrapProxyRuntimeSucceeds(t *testing.T) {
 	) {
 		t.Fatalf("expected combined CA bundle to include proxy CA: %q", got)
 	}
+	browserCAPath := envValue(profile.Env, "AGENT_BROWSER_CA_CERT")
+	browserCA, err := os.ReadFile(browserCAPath)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) error = %v", browserCAPath, err)
+	}
+	if got := string(browserCA); got != "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n" {
+		t.Fatalf("browser trust file = %q, want only the proxy root", got)
+	}
 
 	cleanup()
 	if _, err := os.Stat(caPath); !os.IsNotExist(err) {
 		t.Fatalf("expected CA cleanup to remove file, got err=%v", err)
+	}
+	if _, err := os.Stat(browserCAPath); !os.IsNotExist(err) {
+		t.Fatalf("expected CA cleanup to remove browser trust file, got err=%v", err)
 	}
 }
 

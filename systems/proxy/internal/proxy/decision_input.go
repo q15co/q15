@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -15,24 +16,32 @@ import (
 const (
 	maxDecisionURLBytes         = 2 << 10
 	maxDecisionBodyBytes        = 8 << 10
+	maxDecisionHeaderBytes      = 8 << 10
 	maxDecisionContentTypeBytes = 256
+	managedCredential           = "[managed credential]"
 )
 
 // ReviewInput is the request evidence gathered before proxy request rules run.
 type ReviewInput struct {
-	Schema      string     `json:"schema"`
-	Scheme      string     `json:"scheme"`
-	Host        string     `json:"host"`
-	Port        uint16     `json:"port"`
-	Method      string     `json:"method"`
-	Path        string     `json:"path,omitempty"`
-	Query       url.Values `json:"query,omitempty"`
-	ContentType string     `json:"content_type,omitempty"`
-	BodyText    string     `json:"body_text,omitempty"`
-	Omissions   []string   `json:"omissions,omitempty"`
+	Schema      string      `json:"schema"`
+	Scheme      string      `json:"scheme"`
+	Host        string      `json:"host"`
+	Port        uint16      `json:"port"`
+	Method      string      `json:"method"`
+	Path        string      `json:"path,omitempty"`
+	Query       url.Values  `json:"query,omitempty"`
+	Headers     http.Header `json:"headers,omitempty"`
+	ContentType string      `json:"content_type,omitempty"`
+	BodyText    string      `json:"body_text,omitempty"`
+	Omissions   []string    `json:"omissions,omitempty"`
 }
 
-func buildDecisionInput(req *http.Request, target destination, body []byte) ReviewInput {
+func buildDecisionInput(
+	req *http.Request,
+	target destination,
+	body []byte,
+	rules []compiledRule,
+) ReviewInput {
 	input := ReviewInput{
 		Schema: "q15.egress.v1",
 		Scheme: req.URL.Scheme,
@@ -68,25 +77,63 @@ func buildDecisionInput(req *http.Request, target destination, body []byte) Revi
 			input.ContentType = mime.FormatMediaType(mediaType, params)
 		}
 	}
+	headers, headerProblem := decisionHeaders(req.Header, rules)
+	input.Headers = headers
+	if headerProblem != "" {
+		input.Omissions = append(input.Omissions, headerProblem)
+	}
 	text, omission := decisionBodyText(body, req.Header)
 	input.BodyText = text
 	if omission != "" {
 		input.Omissions = append(input.Omissions, omission)
 	}
+	maskReviewCredentials(&input, rules)
 	return input
 }
 
+func decisionHeaders(headers http.Header, rules []compiledRule) (http.Header, string) {
+	evidence := make(http.Header, len(headers))
+	remaining := maxDecisionHeaderBytes
+	options := connectionOptions(headers)
+	for name, values := range headers {
+		if reviewDropsHeader(name, options) || name == "Content-Type" {
+			continue
+		}
+		if reviewManagedHeader(name, values, rules) {
+			values = []string{managedCredential}
+		}
+		for _, value := range values {
+			remaining -= len(name) + len(value) + 2
+			if remaining < 0 {
+				return nil, "headers_too_large"
+			}
+			if !utf8.ValidString(value) {
+				return nil, "headers_invalid_utf8"
+			}
+		}
+		evidence[name] = slices.Clone(values)
+	}
+	return evidence, ""
+}
+
 func maskReviewCredentials(input *ReviewInput, rules []compiledRule) {
-	const managed = "[managed credential]"
 	for _, rule := range rules {
 		for _, replacement := range rule.replacePlaceholder {
 			if replacement.inPath {
-				input.Path = strings.ReplaceAll(input.Path, replacement.placeholder, managed)
+				input.Path = strings.ReplaceAll(
+					input.Path,
+					replacement.placeholder,
+					managedCredential,
+				)
 			}
 			if replacement.inQuery {
 				for _, values := range input.Query {
 					for i, value := range values {
-						values[i] = strings.ReplaceAll(value, replacement.placeholder, managed)
+						values[i] = strings.ReplaceAll(
+							value,
+							replacement.placeholder,
+							managedCredential,
+						)
 					}
 				}
 			}

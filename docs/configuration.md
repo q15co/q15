@@ -40,6 +40,10 @@ builds on the current container user, which is expected to be `root` in the curr
 because common container seccomp defaults can block `execve` after Nix drops to `nixbld` users. The
 container provides the process and filesystem isolation for those builds.
 
+The built-in `browser` skill uses `agent-browser`, Chromium, and NSS tools through `exec`'s
+on-demand Nix packages. `q15-exec` supplies the egress proxy and its CA to `agent-browser`, which
+uses a separate browser trust store and keeps normal HTTPS certificate verification enabled.
+
 This repo no longer treats runtime wiring as a user-facing config surface.
 
 `/workspace` is the durable working state for a q15 stack. It is expected to preserve project files
@@ -448,12 +452,12 @@ and recognizable whole-body Base64 and gzip wrappers before review, including wh
 are nested. The same three-layer limit applies across both. Configured markers are checked against
 the decoded body before any model call. The proxy forwards the original request body. Multipart text
 includes the MIME envelope, so embedded HTML and filenames are visible in the preview. The review
-input excludes URL userinfo and header values other than the normalized content type. Matched path
-and query placeholders appear as `[managed credential]` in the review input.
+input excludes URL userinfo. Matched path and query placeholders and managed headers appear as
+`[managed credential]` in the review input.
 
-Paths and encoded queries have a 2 KiB limit each, and bodies have an 8 KiB preview limit before and
-after decoding. The review log lists any fields the proxy could not include under `input_omissions`.
-Raw review input stays out of the logs.
+Paths and encoded queries have a 2 KiB limit each. Headers have an 8 KiB review limit, and bodies
+have an 8 KiB preview limit before and after decoding. The review log lists any fields the proxy
+could not include under `input_omissions`. Raw review input stays out of the logs.
 
 To enable review for traffic authorized to go to Ollama Cloud, configure a model and a mode:
 
@@ -486,11 +490,14 @@ request mutation rules keep the request on the normal review path. Destination a
 still apply. The proxy logs the matched rule name as `review_bypass`.
 
 In `enforce` mode the proxy requires the HTTP `Host` to match the reviewed destination and accepts
-GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. It supplies a fixed user agent and forwards a
-bounded set of supported headers and values. The same checks apply when forwarding an approved
-request. Unsupported metadata returns HTTP 403 with `decision_incomplete` and a reason. In `shadow`
-mode the proxy logs these decisions and uses the existing deterministic forwarding policy.
-Enforcement drops unmanaged `Time-Zone` headers before forwarding.
+GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. It validates HTTP framing, removes
+connection-local headers, and sends end-to-end headers to Ollama Cloud for review, including custom
+headers. Approved requests preserve the reviewed values. Header values such as `Referer` can contain
+private data. `Authorization`, `Cookie`, recognized API-key headers, and names configured to carry
+proxy credentials require a matching credential rule. Managed header values appear as
+`[managed credential]` in the review input. The proxy injects real credentials after review.
+Unsupported or incomplete metadata returns HTTP 403 with `decision_incomplete` and a reason. In
+`shadow` mode the proxy logs these decisions and uses the existing deterministic forwarding policy.
 
 A matched credential rule can supply an entire header through `set_header` or `set_basic_auth`. For
 `proxy.env` and `replace_placeholder`, use an optional `header` binding to match the full header

@@ -26,11 +26,11 @@ func (review reviewerFunc) Review(ctx context.Context, input ReviewInput) (Revie
 func TestEgressReviewControlsForwarding(t *testing.T) {
 	const mode = policy.DecisionEnforce
 	for _, tt := range []struct {
-		name, mode, body, block string
-		recommendation          Recommendation
-		err                     error
-		status                  int
-		calls                   int32
+		name, mode, body, referer, block string
+		recommendation                   Recommendation
+		err                              error
+		status                           int
+		calls                            int32
 	}{
 		{name: "allow", mode: mode, recommendation: ReviewAllow, status: 204, calls: 1},
 		{name: "shadow hold", mode: policy.DecisionShadow, recommendation: ReviewHold, status: 204, calls: 1},
@@ -42,6 +42,7 @@ func TestEgressReviewControlsForwarding(t *testing.T) {
 		{name: "shadow overloaded", mode: policy.DecisionShadow, err: errReviewCapacity, status: 204, calls: 1},
 		{name: "incomplete", mode: mode, body: "\x00", status: 403, block: "decision_incomplete"},
 		{name: "marker", mode: mode, body: testMarker, status: 403, block: "decision_preflight_block"},
+		{name: "header marker", mode: mode, referer: "https://example.test/" + testMarker, status: 403, block: "decision_preflight_block"},
 		{name: "shadow marker", mode: policy.DecisionShadow, body: testMarker, status: 403, block: blockMarker},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -69,6 +70,9 @@ func TestEgressReviewControlsForwarding(t *testing.T) {
 			client := newProxyClient(t, server)
 			t.Cleanup(client.CloseIdleConnections)
 			req := newScanRequest(t, upstream.URL, strings.NewReader(tt.body))
+			if tt.referer != "" {
+				req.Header.Set("Referer", tt.referer)
+			}
 			resp, err := client.Do(req)
 			if err != nil {
 				t.Fatal(err)

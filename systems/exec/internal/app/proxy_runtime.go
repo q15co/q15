@@ -21,6 +21,7 @@ const (
 	proxyAdminConnectTimeout = time.Minute
 	proxyAdminAttemptTimeout = 5 * time.Second
 	proxyAdminRetryInterval  = 250 * time.Millisecond
+	proxyCACertificateName   = "proxy-ca.crt"
 )
 
 var systemCABundleCandidates = []string{
@@ -140,6 +141,10 @@ func writeProxyCABundle(caPEM []byte) (string, func(), error) {
 		_ = os.RemoveAll(dir)
 		return "", func() {}, fmt.Errorf("write proxy CA bundle: %w", err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, proxyCACertificateName), caPEM, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", func() {}, fmt.Errorf("write proxy CA certificate: %w", err)
+	}
 	return path, func() { _ = os.RemoveAll(dir) }, nil
 }
 
@@ -228,6 +233,8 @@ func buildProxyEnv(info *proxypb.GetRuntimeInfoResponse, caPath string) []string
 	appendKV("NO_PROXY", noProxy)
 	if proxyURL != "" {
 		appendKV("NODE_USE_ENV_PROXY", "1")
+		// Keep the exec trace token out of Chromium's HTTP authentication credentials.
+		appendKV("AGENT_BROWSER_PROXY", proxyURL)
 	}
 	if info.GetSetLowercaseProxyEnv() {
 		appendKV("http_proxy", proxyURL)
@@ -236,6 +243,10 @@ func buildProxyEnv(info *proxypb.GetRuntimeInfoResponse, caPath string) []string
 		appendKV("no_proxy", noProxy)
 	}
 	if strings.TrimSpace(caPath) != "" {
+		appendKV(
+			"AGENT_BROWSER_CA_CERT",
+			filepath.Join(filepath.Dir(caPath), proxyCACertificateName),
+		)
 		for _, key := range []string{
 			"SSL_CERT_FILE",
 			"NIX_SSL_CERT_FILE",

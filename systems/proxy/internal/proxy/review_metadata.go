@@ -4,17 +4,12 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"strings"
 
 	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
-
-// An empty default drops the unmanaged header before forwarding.
-var reviewClientHeaderDefaults = map[string]string{
-	"Time-Zone":  "",
-	"User-Agent": "q15-proxy",
-}
 
 func (s *Server) enforcesReview() bool {
 	return s.egress.Decision != nil && s.egress.Decision.Mode == policy.DecisionEnforce
@@ -30,7 +25,11 @@ func (s *Server) matchingRules(req *http.Request) []compiledRule {
 	return matches
 }
 
-func reviewMetadataProblem(req *http.Request, target destination, rules []compiledRule) string {
+func (s *Server) reviewMetadataProblem(
+	req *http.Request,
+	target destination,
+	rules []compiledRule,
+) string {
 	switch decisionMethod(req.Method) {
 	case "other", http.MethodTrace:
 		return "unsupported_method"
@@ -61,8 +60,21 @@ func reviewMetadataProblem(req *http.Request, target destination, rules []compil
 			}
 		}
 	}
+	options := connectionOptions(req.Header)
+	for name := range options {
+		if reviewStructuralHeader(name) && !reviewTransportOwnedHeader(name) {
+			return "unsupported_transport"
+		}
+	}
 	for name, values := range req.Header {
-		if !reviewTransportHeader(req, name, values) && !reviewManagedHeader(name, values, rules) {
+		if reviewDropsHeader(name, options) {
+			continue
+		}
+		if reviewStructuralHeader(name) && !reviewValidStructuralHeader(req, name, values) {
+			return "unsupported_header"
+		}
+		if requiresCredentialRule(name, s.compiledRules) &&
+			!reviewManagedHeader(name, values, rules) {
 			return "unsupported_header"
 		}
 	}
@@ -72,7 +84,7 @@ func reviewMetadataProblem(req *http.Request, target destination, rules []compil
 func reviewStructuralHeader(name string) bool {
 	switch name {
 	case "Host", "Content-Type", "Content-Encoding", "Content-Transfer-Encoding", "Content-Length",
-		"Transfer-Encoding", "Trailer", "Connection", "Upgrade", "Te":
+		"Transfer-Encoding", "Trailer", "Connection", "Upgrade", "Te", "Expect", "Max-Forwards":
 		return true
 	default:
 		return false
@@ -97,15 +109,57 @@ func reviewManagedHeader(name string, values []string, rules []compiledRule) boo
 	return false
 }
 
-func reviewTransportHeader(req *http.Request, name string, values []string) bool {
-	if _, replacesClientValue := reviewClientHeaderDefaults[name]; replacesClientValue {
-		return true
-	}
+func requiresCredentialRule(name string, rules []compiledRule) bool {
 	switch name {
-	case "Accept-Encoding", "Connection", "Proxy-Connection", "Proxy-Authenticate",
-		"Proxy-Authorization":
+	case "Authorization", "Cookie", "Api-Key", "X-Api-Key", "X-Auth-Token":
 		return true
 	}
+	for _, rule := range rules {
+		if template, ok := rule.setHeader[name]; ok && secretTemplateRE.MatchString(template) {
+			return true
+		}
+		for _, replacement := range rule.replacePlaceholder {
+			if replacement.headerName == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func connectionOptions(headers http.Header) map[string]struct{} {
+	lines := headers.Values("Connection")
+	if len(lines) == 0 {
+		return nil
+	}
+	options := make(map[string]struct{})
+	for _, line := range lines {
+		for token := range strings.SplitSeq(line, ",") {
+			name := textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(token))
+			if name != "" {
+				options[name] = struct{}{}
+			}
+		}
+	}
+	return options
+}
+
+func reviewDropsHeader(name string, options map[string]struct{}) bool {
+	_, connectionNamed := options[name]
+	return connectionNamed || reviewTransportOwnedHeader(name)
+}
+
+func reviewTransportOwnedHeader(name string) bool {
+	switch name {
+	case "Accept-Encoding", "Connection", "Keep-Alive", "Proxy-Connection", "Proxy-Authenticate",
+		"Proxy-Authorization", "Te":
+		return true
+	default:
+		return false
+	}
+}
+
+func reviewValidStructuralHeader(req *http.Request, name string, values []string) bool {
 	if len(values) != 1 {
 		return false
 	}
@@ -133,43 +187,23 @@ func reviewTransportHeader(req *http.Request, name string, values []string) bool
 			}
 		}
 		return count <= maxDecodeLayers
-	case "Accept":
-		switch value {
-		case "*/*", "application/json", "application/octet-stream", "application/vnd.github+json",
-			"application/vnd.github.v3+json", "application/x-git-upload-pack-result",
-			"application/x-git-receive-pack-result", "text/plain", "text/html", "text/event-stream":
-			return true
-		}
-	case "Git-Protocol":
-		return value == "version=1" || value == "version=2"
 	case "Expect":
 		return strings.EqualFold(value, "100-continue")
-	case "X-Github-Api-Version":
-		return value == "2022-11-28"
 	}
 	return false
 }
 
-func prepareReviewedMetadata(req *http.Request, target destination, rules []compiledRule) {
+func prepareReviewedMetadata(req *http.Request, target destination) {
 	// Copy the reviewed authority to the wire and remove metadata that the transport owns.
 	authority := connectAuthority(req.Host, target)
 	if _, _, err := net.SplitHostPort(req.Host); err != nil {
 		authority = strings.TrimSuffix(authority, ":"+strconv.Itoa(int(target.port)))
 	}
 	req.Host = authority
-	for _, name := range []string{
-		"Accept-Encoding", "Connection", "Proxy-Connection", "Proxy-Authenticate", "Proxy-Authorization",
-	} {
-		req.Header.Del(name)
-	}
-	for name, value := range reviewClientHeaderDefaults {
-		if reviewManagedHeader(name, req.Header.Values(name), rules) {
-			continue
-		}
-		if value == "" {
+	options := connectionOptions(req.Header)
+	for name := range req.Header {
+		if reviewDropsHeader(name, options) {
 			req.Header.Del(name)
-		} else {
-			req.Header.Set(name, value)
 		}
 	}
 	if contentType := req.Header.Get("Content-Type"); contentType != "" {
