@@ -39,11 +39,11 @@ tools:
 	manager := NewManager(cfg)
 	catalog := manager.LoadCatalog()
 
-	if len(catalog.Entries) != 4 {
-		t.Fatalf("catalog entries = %#v, want 2 builtins + shared", catalog.Entries)
+	if len(catalog.Entries) != 5 {
+		t.Fatalf("catalog entries = %#v, want 3 builtins + 2 shared", catalog.Entries)
 	}
 	names := entryNames(catalog.Entries)
-	for _, want := range []string{"skill-creator", "skill-discovery", "my-skill", "tooled-skill"} {
+	for _, want := range []string{"browser", "skill-creator", "skill-discovery", "my-skill", "tooled-skill"} {
 		if !contains(names, want) {
 			t.Fatalf("catalog names = %v, want %q present", names, want)
 		}

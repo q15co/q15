@@ -90,7 +90,8 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 		if err != nil || string(body) != payload || r.URL.Path != rewritten ||
 			r.URL.RawQuery != "token="+query+secret || r.Header.Get("Cookie") != cookie ||
 			r.Header.Get("Authorization") != "Bearer "+authSecret ||
-			r.Header.Get("X-API-Key") != apiKey {
+			r.Header.Get("X-API-Key") != apiKey || r.Header.Get("X-Client-Tag") != "fixture-tag" ||
+			r.Header.Get("X-Client-Connection") != "" {
 			t.Error("upstream did not receive the expected request")
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -109,7 +110,9 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 				input.Path != "/"+pathSecret+"/[managed credential].narinfo" ||
 				input.Query.Get(
 					"token",
-				) != query+"[managed credential]" || input.BodyText != payload {
+				) != query+"[managed credential]" || input.BodyText != payload ||
+				input.Headers.Get("X-Client-Tag") != "fixture-tag" ||
+				input.Headers.Get("X-Client-Connection") != "" {
 				t.Error("reviewer did not receive the request before credential injection")
 			}
 			encoded, err := json.Marshal(input)
@@ -147,6 +150,9 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 	)
 	req.Header.Set("Authorization", "Bearer "+authPlaceholder)
 	req.Header.Set("X-API-Key", apiPlaceholder)
+	req.Header.Set("X-Client-Tag", "fixture-tag")
+	req.Header.Set("Connection", "x-client-connection")
+	req.Header.Set("X-Client-Connection", "fixture-local")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)

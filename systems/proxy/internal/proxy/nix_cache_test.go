@@ -34,7 +34,7 @@ func TestNixReadBypassKeepsReviewForOtherRequests(t *testing.T) {
 		{name: "another release artifact", method: "GET", url: strings.TrimSuffix(release, "nixexprs.tar.zst") + "other.tar.zst"},
 		{name: "authenticated channel tarball", method: "GET", url: channel, key: "Authorization", value: "Bearer example", unsupported: true},
 		{name: "registry with query", method: "GET", url: registry + "?source=example"},
-		{name: "another channels resource", method: "GET", url: "https://channels.nixos.org/help.json", key: "If-None-Match", value: `"fixture-etag"`, unsupported: true},
+		{name: "another channels resource", method: "GET", url: "https://channels.nixos.org/help.json", key: "If-None-Match", value: `"fixture-etag"`},
 		{name: "authenticated registry", method: "GET", url: registry, key: "Authorization", value: "Bearer example", unsupported: true},
 		{name: "query", method: "GET", url: base + info + "?data=notes"},
 		{name: "explicit empty query", method: "GET", url: base + info + "?"},
@@ -46,7 +46,7 @@ func TestNixReadBypassKeepsReviewForOtherRequests(t *testing.T) {
 		{name: "body", method: "GET", url: base + info, body: "notes"},
 		{name: "authorization", method: "GET", url: base + info, key: "Authorization", value: "Bearer example", unsupported: true},
 		{name: "cookie", method: "GET", url: base + info, key: "Cookie", value: "session=example", unsupported: true},
-		{name: "custom header", method: "GET", url: base + info, key: "X-Extra", value: "notes", unsupported: true},
+		{name: "custom header", method: "GET", url: base + info, key: "X-Extra", value: "notes"},
 		{name: "destination deny", method: "GET", url: base + info, deny: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,10 +75,16 @@ func TestNixReadBypassKeepsReviewForOtherRequests(t *testing.T) {
 			s := &Server{
 				bodyScanner: bodyScanner{maxBodyBytes: defaultMaxBodyBytes},
 				egress:      egress,
-				reviewer: reviewerFunc(func(context.Context, ReviewInput) (ReviewResult, error) {
-					calls++
-					return ReviewResult{Recommendation: ReviewHold}, nil
-				}),
+				reviewer: reviewerFunc(
+					func(_ context.Context, input ReviewInput) (ReviewResult, error) {
+						calls++
+						if (tt.key == "If-None-Match" || tt.key == "X-Extra") &&
+							input.Headers.Get(tt.key) != tt.value {
+							t.Errorf("review did not receive %s", tt.key)
+						}
+						return ReviewResult{Recommendation: ReviewHold}, nil
+					},
+				),
 			}
 			req := httptest.NewRequest(tt.method, tt.url, strings.NewReader(tt.body))
 			if tt.key != "" {

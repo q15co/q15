@@ -290,11 +290,10 @@ func (s *Server) handleRequest(
 			// Build the model input before request rules can substitute credentials.
 			rules := s.matchingRules(req)
 			input := ReviewInput{}
-			if problem := reviewMetadataProblem(req, target, rules); problem != "" {
+			if problem := s.reviewMetadataProblem(req, target, rules); problem != "" {
 				input.Omissions = []string{problem}
 			} else {
-				input = buildDecisionInput(req, target, body)
-				maskReviewCredentials(&input, rules)
+				input = buildDecisionInput(req, target, body, rules)
 			}
 			if resp := s.checkReview(req, state, target, input, body); resp != nil {
 				return req, resp
@@ -326,10 +325,10 @@ func (s *Server) prepareUpstream(
 	if enforce {
 		// Match every rule against the validated destination before any path substitutions.
 		rules = s.matchingRules(req)
-		if problem := reviewMetadataProblem(req, target, rules); problem != "" {
+		if problem := s.reviewMetadataProblem(req, target, rules); problem != "" {
 			return scanResult{}, refuseIncompleteReview(req, state, target, problem)
 		}
-		prepareReviewedMetadata(req, target, rules)
+		prepareReviewedMetadata(req, target)
 	}
 	for _, rule := range rules {
 		if !enforce && !rule.matchesRequest(req) {

@@ -86,6 +86,7 @@ func (fixture decisionInputFixture) input() ReviewInput {
 		req,
 		destination{host: req.URL.Hostname(), port: 443},
 		[]byte(fixture.body),
+		nil,
 	)
 }
 
@@ -112,7 +113,7 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	var compressed bytes.Buffer
 	writeScanFixture(t, gzip.NewWriter(&compressed), []byte("text from the gzip body"))
 	req.Header.Set("Content-Encoding", "gzip")
-	input := buildDecisionInput(req, target, compressed.Bytes())
+	input := buildDecisionInput(req, target, compressed.Bytes(), nil)
 	if input.BodyText != "text from the gzip body" || len(input.Omissions) != 0 {
 		t.Fatalf("gzip text was not fully represented: %+v", input)
 	}
@@ -120,7 +121,7 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	req.Header.Del("Content-Encoding")
 	req.URL.Path = "/" + strings.Repeat("a", maxDecisionURLBytes)
 	req.URL.RawQuery = "name=%FF"
-	input = buildDecisionInput(req, target, []byte{0x00, 0xFF})
+	input = buildDecisionInput(req, target, []byte{0x00, 0xFF}, nil)
 	if input.Path != "" || len(input.Query) != 0 || input.BodyText != "" ||
 		!slices.Equal(
 			input.Omissions,
