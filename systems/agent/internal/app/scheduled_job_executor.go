@@ -93,12 +93,8 @@ func (e *scheduledJobExecutor) Execute(
 	prepareErr := prepareCtx.Err()
 	cancel()
 	if prepareErr != nil {
-		return schedule.RunResult{
-			Model: model,
-		}, fmt.Errorf(
-			"prepare scheduled context: %w",
-			prepareErr,
-		)
+		result := schedule.RunResult{Model: model}
+		return result, fmt.Errorf("prepare scheduled context: %w", prepareErr)
 	}
 	if err != nil {
 		return schedule.RunResult{Model: model}, err
