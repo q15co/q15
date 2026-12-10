@@ -1003,6 +1003,117 @@ func TestSpawnRunNoSkillsPreservesNoToolDefault(t *testing.T) {
 	}
 }
 
+// extractSpawnToolsLine returns the "Tools:" line from a spawn/read rendering,
+// or "" when the output has none. Spawn and read reports are line-oriented, so
+// matching the whole line keeps the exact "Tools: exec, read_file" format
+// observable instead of a loose substring.
+func extractSpawnToolsLine(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "Tools: ") {
+			return line
+		}
+	}
+	return ""
+}
+
+// TestSpawnRunReportsEffectiveTools is the reporting half of #439: the parent
+// must see, in the same turn, the tools the child engine can actually call,
+// read from the registry handed to the engine rather than from the requested
+// names.
+func TestSpawnRunReportsEffectiveTools(t *testing.T) {
+	t.Parallel()
+
+	t.Run("granted tool", func(t *testing.T) {
+		t.Parallel()
+		manager := newTestManagerWithResolver(
+			t, &recordingModel{},
+			[]agent.Tool{noopTool{name: "exec"}, noopTool{name: "read_file"}},
+			&fakeSkillResolver{},
+		)
+		out, err := NewSpawn(manager).Run(context.Background(),
+			`{"model":"child","task":"work","tools":["exec"],"wait_seconds":0}`)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if got := extractSpawnToolsLine(out); got != "Tools: exec" {
+			t.Fatalf("Tools line = %q, want %q (full output: %q)", got, "Tools: exec", out)
+		}
+	})
+
+	t.Run("no tools", func(t *testing.T) {
+		t.Parallel()
+		manager := newTestManager(t, &recordingModel{})
+		out, err := NewSpawn(manager).Run(context.Background(),
+			`{"model":"child","task":"work","wait_seconds":0}`)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if got := extractSpawnToolsLine(out); got != "Tools: none" {
+			t.Fatalf("Tools line = %q, want %q (full output: %q)", got, "Tools: none", out)
+		}
+	})
+
+	t.Run("sorted comma-space", func(t *testing.T) {
+		t.Parallel()
+		manager := newTestManagerWithResolver(
+			t, &recordingModel{},
+			[]agent.Tool{noopTool{name: "read_file"}, noopTool{name: "exec"}},
+			&fakeSkillResolver{},
+		)
+		out, err := NewSpawn(manager).Run(context.Background(),
+			`{"model":"child","task":"work","tools":["read_file","exec"],"wait_seconds":0}`)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if got := extractSpawnToolsLine(out); got != "Tools: exec, read_file" {
+			t.Fatalf("Tools line = %q, want %q (full output: %q)", got,
+				"Tools: exec, read_file", out)
+		}
+	})
+
+	t.Run("unregistered requested name is dropped", func(t *testing.T) {
+		t.Parallel()
+		manager := newTestManagerWithResolver(
+			t, &recordingModel{},
+			[]agent.Tool{noopTool{name: "exec"}},
+			&fakeSkillResolver{},
+		)
+		out, err := NewSpawn(manager).Run(context.Background(),
+			`{"model":"child","task":"work","tools":["exec","bogus"],"wait_seconds":0}`)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if got := extractSpawnToolsLine(out); got != "Tools: exec" {
+			t.Fatalf("Tools line = %q, want %q (full output: %q)", got, "Tools: exec", out)
+		}
+		if strings.Contains(out, "bogus") {
+			t.Fatalf("spawn return advertises an unregistered tool: %q", out)
+		}
+	})
+
+	// The synchronous completion path renders the event log rather than the
+	// minimal running header; it must report the effective tools too.
+	t.Run("synchronous completion path", func(t *testing.T) {
+		t.Parallel()
+		manager := newTestManagerWithResolver(
+			t, &recordingModel{},
+			[]agent.Tool{noopTool{name: "exec"}},
+			&fakeSkillResolver{},
+		)
+		out, err := NewSpawn(manager).Run(context.Background(),
+			`{"model":"child","task":"work","tools":["exec"],"wait_seconds":10}`)
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		if !strings.Contains(out, "Status: completed") {
+			t.Fatalf("spawn did not take the synchronous completion path: %q", out)
+		}
+		if got := extractSpawnToolsLine(out); got != "Tools: exec" {
+			t.Fatalf("Tools line = %q, want %q (full output: %q)", got, "Tools: exec", out)
+		}
+	})
+}
+
 func TestSpawnRunRejectsUnknownSkill(t *testing.T) {
 	t.Parallel()
 
