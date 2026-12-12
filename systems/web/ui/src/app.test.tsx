@@ -117,9 +117,21 @@ describe("app lifecycle and interaction", () => {
       url: "https://tickets.example/issue",
       headers: ["Accept: */*"],
       body: "Synthetic private note",
+      body_bytes: 42000,
+      partial: true,
+      location_metadata: true,
+      images: ["iVBORw0KGgo=", "/9j/AA=="],
     };
     emit({ status: "details", details });
     expect(screen.getByText(/Synthetic private note/u)).toBeDefined();
+    expect(screen.getByText(/Only part of this body/u)).toBeDefined();
+    expect(screen.getByText(/location metadata/u)).toBeDefined();
+    expect(screen.getByAltText("Review preview 1").getAttribute("src")).toBe(
+      "data:image/png;base64,iVBORw0KGgo=",
+    );
+    expect(screen.getByAltText("Review preview 2").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,/9j/AA==",
+    );
     expect(screen.getByRole("heading", { name: "tickets.example:443" })).toBe(
       document.activeElement,
     );

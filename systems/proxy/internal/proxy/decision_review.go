@@ -19,7 +19,7 @@ func (s *Server) reviewRequest(
 	switch {
 	case len(input.Omissions) > 0, len(req.Trailer) > 0, requestsProtocolUpgrade(req.Header):
 		return ReviewResult{Recommendation: ReviewUncertain}, "decision_incomplete"
-	case s.reviewPreflightBlocked(req, body, input.BodyText):
+	case input.markerMatch || s.reviewPreflightBlocked(req, body, input.BodyText):
 		return ReviewResult{Recommendation: ReviewHold}, "decision_preflight_block"
 	}
 	result, err := s.reviewer.Review(req.Context(), input)
@@ -81,6 +81,16 @@ func (s *Server) checkReview(
 		slog.Int("input_tokens", result.InputTokens),
 		slog.Int("output_tokens", result.OutputTokens),
 		slog.Any("risks", result.Risks),
+	}
+	if input.BodyBytes > 0 {
+		attrs = append(
+			attrs,
+			slog.Int("body_bytes", input.BodyBytes),
+			slog.Int("review_images", len(input.Images)),
+		)
+	}
+	if len(input.Partial) > 0 {
+		attrs = append(attrs, slog.Any("partial_review", input.Partial))
 	}
 	if len(input.Omissions) > 0 {
 		attrs = append(attrs, slog.Any("input_omissions", input.Omissions))

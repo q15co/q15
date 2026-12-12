@@ -117,6 +117,7 @@ func connectAuthority(raw string, target destination) string {
 
 type egressRequest struct {
 	trace       string
+	injected    []string
 	clientConn  net.Conn
 	refused     bool
 	bodyBlocked bool
@@ -232,6 +233,9 @@ func roundTripUpstream(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response
 			http.StatusBadGateway,
 			"q15-proxy could not reach the upstream destination\n",
 		), nil
+	}
+	if state, ok := ctx.UserData.(*egressRequest); ok && len(state.injected) != 0 {
+		return guardResponse(req, resp, state.injected), nil
 	}
 	return resp, nil
 }

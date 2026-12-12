@@ -445,19 +445,31 @@ The egress decision log includes the `reason` and `location` of a block. An `ins
 identifies the cause, and `content_coding` identifies the codec when available. A marker match adds
 `marker_line`, the one-based line number in the loaded marker file.
 
-The proxy builds the System One review input before applying credential injection. The input
-contains the scheme, host, port, method, decoded path, decoded query names and values, normalized
-content type with its parameters, and UTF-8 body text. The proxy decodes declared content encodings
-and recognizable whole-body Base64 and gzip wrappers before review, including when those wrappers
-are nested. The same three-layer limit applies across both. Configured markers are checked against
-the decoded body before any model call. The proxy forwards the original request body. Multipart text
-includes the MIME envelope, so embedded HTML and filenames are visible in the preview. The review
-input excludes URL userinfo. Matched path and query placeholders and managed headers appear as
-`[managed credential]` in the review input.
+The proxy builds the System One review input before injecting credentials. It includes the
+destination, method, decoded path and query, normalized content type, eligible headers and body
+evidence. The input excludes URL userinfo. Matched path and query placeholders and managed headers
+appear as `[managed credential]`. Paths and encoded queries have a 2 KiB limit each. Headers have an
+8 KiB review limit.
 
-Paths and encoded queries have a 2 KiB limit each. Headers have an 8 KiB review limit, and bodies
-have an 8 KiB preview limit before and after decoding. The review log lists any fields the proxy
-could not include under `input_omissions`. Raw review input stays out of the logs.
+The proxy decodes declared encodings, recognizable whole-body Base64 and gzip wrappers, and up to
+128 multipart parts within the three-layer limit. Configured marker checks cover the full body
+before any model call. The proxy includes up to 32 KiB of text, including multipart filenames and
+fields. For longer text it samples the beginning, middle and end. For opaque binary data with a
+non-text media type, such as a Git pack or video attachment, it includes the type, size and any
+readable prefix. The model cannot inspect the binary contents or listen to audio.
+
+The proxy recognizes PNG, JPEG and WebP images in raw bodies, multipart attachments, Base64 bodies,
+image data URLs and Base64 strings in JSON. It replaces recognized image strings in the review text
+and attaches up to four previews to the same decision. Each preview preserves the aspect ratio and
+fits within 1,000,000 pixels, 1,600 pixels per side and 2 MiB. The proxy never upscales. It
+re-encodes the pixels without the original metadata and flags detected EXIF location metadata.
+Unreadable supported images and sources over 16,000,000 pixels or 16,384 pixels per side cause an
+incomplete review. The proxy forwards the original bytes, including any metadata, on approval.
+
+The review log records `body_bytes`, `review_images` and any `partial_review` reasons. Sampled text,
+opaque content and excess images count as partial and can still be allowed. The model can miss
+private details in omitted content or small text in a resized screenshot. Hard failures such as
+unreadable encodings appear under `input_omissions`. Raw review text and images stay out of logs.
 
 To enable review for traffic authorized to go to Ollama Cloud, configure a model and a mode:
 
@@ -470,10 +482,10 @@ egress:
 
 The proxy needs `OLLAMA_API_KEY` or `OLLAMA_API_KEY_FILE`. Compose and Quadlet profiles with an
 Ollama Cloud credential reuse the agent's `ollama_api_key` secret. An absent `egress.decision`
-leaves review disabled. The proxy sends the pre-injection JSON state directly to Ollama Cloud. It
-excludes requests with marker scan failures, incomplete previews, trailers, or protocol upgrades
-from model calls. CONNECT handshakes and explicit raw tunnels keep their existing destination
-policy.
+leaves review disabled. Both modes send the pre-injection state and image previews directly to
+Ollama Cloud. Enable review only for traffic authorized to share that information with Ollama.
+Marker scan failures, incomplete inputs, trailers and protocol upgrades skip the model call. CONNECT
+handshakes and explicit raw tunnels keep their existing destination policy.
 
 The reviewer asks four questions and applies the Clef calibration cutoffs for sensitive disclosure
 (0.4781), credential exposure (0.5703), hateful content (0.2286), and concrete reputational risk
@@ -507,6 +519,12 @@ value before substituting the credential. For example, an API-key provider might
 accept an exact `Authorization` bearer or token placeholder in enforce mode. Custom credential
 headers use a binding. The proxy still applies destination and path rules before substitution.
 
+When the proxy injects a credential, it masks exact copies of the injected secret in the streamed
+response body, including copies split across reads. It drops response trailers. A reflected secret
+in the response status or headers, or a remaining unsupported response encoding, returns HTTP 502
+after the upstream request has already been sent. This check runs locally even when model review is
+disabled. Transformed copies and traffic after a protocol upgrade are outside its scope.
+
 Each proxy allows four concurrent cloud reviews and starts up to two per second with an eight-call
 burst. In enforce mode, overload returns HTTP 503 with `decision_overloaded` and `Retry-After`.
 Provider failure or timeout also returns HTTP 503. The decision timeout is ten seconds. The
@@ -516,15 +534,17 @@ independently verified consent to share private information.
 
 In the q15-web sidebar, **Approvals** shows a badge for new requests. Opening or refreshing the
 queue clears the badge for the requests shown. Select the ID reported by the exec tool to inspect
-the original method, destination, URL, headers, and body. **Approve and send once** forwards the
-saved request and shows the upstream HTTP status. **Discard request** removes it. Re-running the
-exec command starts a new review. Each hold is kept in proxy memory for ten minutes and is discarded
-on restart. Only model holds are eligible. Deterministic denies, scan failures and provider failures
-have no approval action. The approval channel uses the authenticated, sealed browser connection and
-a Unix socket shared by the agent and proxy. The saved request has no injected credentials. The
-proxy applies its normal credential rules and marker checks before sending it. A redirect is
-returned as an upstream status without being followed. If delivery cannot be confirmed, check the
-destination before retrying.
+the method, destination, URL, headers, body preview and any reviewed images. A warning identifies
+partial reviews. **Approve and send once** sends the entire saved request and shows the upstream
+HTTP status. **Discard request** removes it. Re-running the exec command starts a new review. Each
+hold is kept in proxy memory for ten minutes and is discarded on restart. The proxy retains up to 64
+requests with a combined 64 MiB budget for request data and previews. A hold that cannot fit stays
+blocked without an approval action. Only model holds are eligible. Deterministic denies, scan
+failures and provider failures have no approval action. The approval channel uses the authenticated,
+sealed browser connection and a Unix socket shared by the agent and proxy. The saved request has no
+injected credentials. The proxy applies its normal credential rules and marker checks before sending
+it. A redirect is returned as an upstream status without being followed. If delivery cannot be
+confirmed, check the destination before retrying.
 
 After the operator resolves a hold, `exec_read` on the original session reports the proxy receipt,
 including the upstream HTTP status when the proxy got a response. The receipt is separate from shell

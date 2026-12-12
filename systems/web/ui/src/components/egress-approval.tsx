@@ -216,12 +216,32 @@ export function EgressApproval({
                   <pre className={styles.preview}>{details.headers.join("\n")}</pre>
                 </details>
               )}
-              <h3>Request body</h3>
+              <h3>
+                Request body
+                {details.body_bytes !== undefined &&
+                  ` · ${details.body_bytes.toLocaleString()} bytes`}
+              </h3>
+              {details.partial === true && (
+                <p className={styles.warning}>
+                  Only part of this body was reviewed. Approval sends the entire original request.
+                </p>
+              )}
+              {details.location_metadata === true && (
+                <p className={styles.warning}>The original image contains location metadata.</p>
+              )}
               {details.body === "" ? (
                 <p className={styles.emptyBody}>This request has no body.</p>
               ) : (
                 <pre className={styles.preview}>{details.body}</pre>
               )}
+              {Object.entries(details.images ?? {}).map(([slot, image]) => (
+                <img
+                  key={`${details.entry.id}-${slot}`}
+                  className={styles.image}
+                  alt={`Review preview ${Number(slot) + 1}`}
+                  src={`data:image/${image.startsWith("/9j/") ? "jpeg" : "png"};base64,${image}`}
+                />
+              ))}
             </div>
             <footer className={styles.actions}>
               <Button

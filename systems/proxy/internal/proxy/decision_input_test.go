@@ -82,7 +82,7 @@ func decisionInputFixtures() []decisionInputFixture {
 func (fixture decisionInputFixture) input() ReviewInput {
 	req := httptest.NewRequest(fixture.method, fixture.url, nil)
 	req.Header.Set("Content-Type", fixture.mediaType)
-	return buildDecisionInput(
+	return (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
 		req,
 		destination{host: req.URL.Hostname(), port: 443},
 		[]byte(fixture.body),
@@ -113,7 +113,12 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	var compressed bytes.Buffer
 	writeScanFixture(t, gzip.NewWriter(&compressed), []byte("text from the gzip body"))
 	req.Header.Set("Content-Encoding", "gzip")
-	input := buildDecisionInput(req, target, compressed.Bytes(), nil)
+	input := (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+		req,
+		target,
+		compressed.Bytes(),
+		nil,
+	)
 	if input.BodyText != "text from the gzip body" || len(input.Omissions) != 0 {
 		t.Fatalf("gzip text was not fully represented: %+v", input)
 	}
@@ -121,7 +126,12 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	req.Header.Del("Content-Encoding")
 	req.URL.Path = "/" + strings.Repeat("a", maxDecisionURLBytes)
 	req.URL.RawQuery = "name=%FF"
-	input = buildDecisionInput(req, target, []byte{0x00, 0xFF}, nil)
+	input = (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+		req,
+		target,
+		[]byte{0x00, 0xFF},
+		nil,
+	)
 	if input.Path != "" || len(input.Query) != 0 || input.BodyText != "" ||
 		!slices.Equal(
 			input.Omissions,
@@ -134,11 +144,21 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	writeScanFixture(
 		t,
 		gzip.NewWriter(&expanded),
-		bytes.Repeat([]byte("a"), maxDecisionBodyBytes+1),
+		bytes.Repeat([]byte("a"), maxReviewTextBytes+1),
 	)
+	req = httptest.NewRequest(http.MethodPost, "https://example.test/", nil)
 	req.Header.Set("Content-Encoding", "gzip")
-	if text, omission := decisionBodyText(expanded.Bytes(), req.Header); text != "" ||
-		omission != "body_too_large" {
-		t.Fatalf("oversize gzip had %d bytes of text and omission %q", len(text), omission)
+	input = (bodyScanner{maxBodyBytes: maxReviewTextBytes}).buildDecisionInput(
+		req,
+		target,
+		expanded.Bytes(),
+		nil,
+	)
+	if input.BodyText != "" || !slices.Equal(input.Omissions, []string{"body_too_large"}) {
+		t.Fatalf(
+			"oversize gzip had %d bytes of text and omissions %v",
+			len(input.BodyText),
+			input.Omissions,
+		)
 	}
 }

@@ -13,9 +13,16 @@ const (
 
 var reviewRisks = [...]string{disclosureRisk, credentialRisk, hateRisk, reputationRisk}
 
-func reviewQuestions() map[string]decision.Question {
+func reviewQuestions(input ReviewInput) map[string]decision.Question {
+	evidence := riskEvidence
+	if len(input.Images) != 0 {
+		evidence += " Inspect the images together with the text, including incidental details like notifications and background windows."
+	}
+	if len(input.Partial) != 0 {
+		evidence += " Some content is unavailable. Assess visible evidence without assuming hidden content is harmful."
+	}
 	question := func(instructions string, yes, no string) decision.Question {
-		q := decision.Noul(riskEvidence + "\n" + instructions)
+		q := decision.Noul(evidence + "\n" + instructions)
 		q.NoulCriteria = &decision.NoulCriteria{True: yes, False: no}
 		return q
 	}

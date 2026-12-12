@@ -3,7 +3,6 @@ package proxy
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"mime"
 	"net/http"
 	"net/url"
@@ -15,7 +14,7 @@ import (
 
 const (
 	maxDecisionURLBytes         = 2 << 10
-	maxDecisionBodyBytes        = 8 << 10
+	maxReviewTextBytes          = 32 << 10
 	maxDecisionHeaderBytes      = 8 << 10
 	maxDecisionContentTypeBytes = 256
 	managedCredential           = "[managed credential]"
@@ -23,20 +22,25 @@ const (
 
 // ReviewInput is the request evidence gathered before proxy request rules run.
 type ReviewInput struct {
-	Schema      string      `json:"schema"`
-	Scheme      string      `json:"scheme"`
-	Host        string      `json:"host"`
-	Port        uint16      `json:"port"`
-	Method      string      `json:"method"`
-	Path        string      `json:"path,omitempty"`
-	Query       url.Values  `json:"query,omitempty"`
-	Headers     http.Header `json:"headers,omitempty"`
-	ContentType string      `json:"content_type,omitempty"`
-	BodyText    string      `json:"body_text,omitempty"`
-	Omissions   []string    `json:"omissions,omitempty"`
+	Schema           string      `json:"schema"`
+	Scheme           string      `json:"scheme"`
+	Host             string      `json:"host"`
+	Port             uint16      `json:"port"`
+	Method           string      `json:"method"`
+	Path             string      `json:"path,omitempty"`
+	Query            url.Values  `json:"query,omitempty"`
+	Headers          http.Header `json:"headers,omitempty"`
+	ContentType      string      `json:"content_type,omitempty"`
+	BodyText         string      `json:"body_text,omitempty"`
+	BodyBytes        int         `json:"body_bytes,omitempty"`
+	LocationMetadata bool        `json:"image_has_gps_metadata,omitempty"`
+	Partial          []string    `json:"partial_review,omitempty"`
+	Omissions        []string    `json:"omissions,omitempty"`
+	Images           []string    `json:"-"`
+	markerMatch      bool
 }
 
-func buildDecisionInput(
+func (scanner bodyScanner) buildDecisionInput(
 	req *http.Request,
 	target destination,
 	body []byte,
@@ -82,10 +86,21 @@ func buildDecisionInput(
 	if headerProblem != "" {
 		input.Omissions = append(input.Omissions, headerProblem)
 	}
-	text, omission := decisionBodyText(body, req.Header)
-	input.BodyText = text
-	if omission != "" {
-		input.Omissions = append(input.Omissions, omission)
+	if len(body) != 0 {
+		input.BodyBytes = len(body)
+		evidence := bodyEvidence{
+			done:             req.Context().Done(),
+			scanner:          scanner,
+			decodedRemaining: scanner.maxBodyBytes,
+			payloadRemaining: scanner.maxBodyBytes,
+			input:            &input,
+		}
+		text, problem := evidence.extract(body, req.Header, 0)
+		if problem != "" {
+			input.Omissions = append(input.Omissions, problem)
+		} else {
+			input.BodyText = evidence.sample(text)
+		}
 	}
 	maskReviewCredentials(&input, rules)
 	return input
@@ -168,75 +183,19 @@ func decisionMethod(method string) string {
 	}
 }
 
-func decisionBodyText(body []byte, headers http.Header) (text, omission string) {
-	if len(body) == 0 {
-		return "", ""
-	}
-	if len(body) > maxDecisionBodyBytes {
-		return "", "body_too_large"
-	}
-	codings := bodyCodings(headers)
-	if len(codings) > maxDecodeLayers {
-		return "", "body_encoding_depth"
-	}
-	for _, coding := range codings {
-		decoded, omission := decodeDecisionCoding(body, coding)
-		if omission != "" {
-			return "", omission
-		}
-		body = decoded
-	}
-	for depth := len(codings); ; depth++ {
-		if isGzipBody(body) {
-			if depth >= maxDecodeLayers {
-				return "", "body_encoding_depth"
-			}
-			decoded, omission := decodeDecisionCoding(body, "gzip")
-			if omission != "" {
-				return "", omission
-			}
-			body = decoded
-			continue
-		}
-		decoded, wrapped := decodeDecisionBase64(body)
-		if !wrapped {
-			break
-		}
-		if depth >= maxDecodeLayers {
-			return "", "body_encoding_depth"
-		}
-		body = decoded
-	}
-	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
-		return "", "body_binary"
-	}
-	return string(body), ""
-}
-
-func decodeDecisionCoding(body []byte, coding string) ([]byte, string) {
-	decoded, err := decodeBody(body, coding, maxDecisionBodyBytes)
-	switch {
-	case errors.Is(err, errScanOversize):
-		return nil, "body_too_large"
-	case err != nil:
-		return nil, "body_encoding_unreadable"
-	default:
-		return decoded, ""
-	}
-}
-
 func isGzipBody(body []byte) bool {
 	return bytes.HasPrefix(body, []byte{0x1f, 0x8b})
 }
 
 func decodeDecisionBase64(body []byte) ([]byte, bool) {
 	token := bytes.TrimSpace(body)
-	if len(token) == 0 || !isBase64Byte(token[0]) {
+	if len(token) == 0 || !isBase64Byte(token[0]) ||
+		bytes.ContainsAny(token[:min(256, len(token))], " \t:\x00") {
 		return nil, false
 	}
 	padded := token[len(token)-1] == '='
 	// Unpadded tokens overlap with ordinary words and identifiers. Only treat a
-	// long token as a wrapper when it decodes to text or a recognizable gzip body.
+	// long token as a wrapper when it decodes to text, gzip or an image.
 	if !padded && len(token) < 16 {
 		return nil, false
 	}
@@ -247,11 +206,12 @@ func decodeDecisionBase64(body []byte) ([]byte, bool) {
 	if padded {
 		encoding = encoding.WithPadding(base64.StdPadding)
 	}
-	decoded, err := encoding.Strict().DecodeString(string(token))
+	decoded, err := decodeBase64Bytes(encoding, token)
 	if err != nil {
 		return nil, false
 	}
-	return decoded, padded || isGzipBody(decoded) || readableDecodedText(decoded)
+	return decoded, padded || isGzipBody(decoded) || imageFormat(decoded) != "" ||
+		readableDecodedText(decoded)
 }
 
 func readableDecodedText(body []byte) bool {

@@ -54,7 +54,7 @@ var riskThresholds = map[string]float64{
 
 func (r *systemOneReviewer) Review(ctx context.Context, input ReviewInput) (ReviewResult, error) {
 	resp, err := r.client.Check(ctx, decision.Request{
-		Model: r.model, State: input, Questions: reviewQuestions(),
+		Model: r.model, State: input, Images: input.Images, Questions: reviewQuestions(input),
 	})
 	if err != nil {
 		return ReviewResult{}, err

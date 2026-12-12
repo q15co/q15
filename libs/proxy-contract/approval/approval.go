@@ -26,10 +26,14 @@ type EgressEntry struct {
 
 // EgressDetails presents the saved request before credentials are injected.
 type EgressDetails struct {
-	Entry   EgressEntry `json:"entry"`
-	URL     string      `json:"url"`
-	Headers []string    `json:"headers"`
-	Body    string      `json:"body"`
+	Entry            EgressEntry `json:"entry"`
+	URL              string      `json:"url"`
+	Headers          []string    `json:"headers"`
+	Body             string      `json:"body"`
+	BodyBytes        int         `json:"body_bytes,omitempty"`
+	Partial          bool        `json:"partial,omitempty"`
+	LocationMetadata bool        `json:"location_metadata,omitempty"`
+	Images           []string    `json:"images,omitempty"`
 }
 
 // EgressResult carries the outcome of an approval command.
