@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strings"
 
 	"github.com/q15co/q15/libs/proxy-contract/policy"
@@ -36,11 +37,11 @@ type PlaceholderReplacement struct {
 }
 
 type compiledRule struct {
-	name               string
 	matchHosts         map[string]struct{}
 	matchPathPrefixes  []string
-	setHeader          map[string]string
+	setHeader          map[string]compiledHeader
 	setBasicAuthHeader string
+	basicSecret        string
 	replacePlaceholder []compiledPlaceholderReplacement
 }
 
@@ -63,7 +64,6 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 	out := make([]compiledRule, 0, len(rules))
 	for i, rule := range rules {
 		compiled := compiledRule{
-			name:              strings.TrimSpace(rule.Name),
 			matchHosts:        make(map[string]struct{}, len(rule.MatchHosts)),
 			matchPathPrefixes: normalizePathPrefixes(rule.MatchPathPrefixes),
 		}
@@ -79,20 +79,21 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 		}
 
 		if len(rule.SetHeader) > 0 {
-			compiled.setHeader = make(map[string]string, len(rule.SetHeader))
+			compiled.setHeader = make(map[string]compiledHeader, len(rule.SetHeader))
 			hasAuthorizationHeader := false
 			for k, v := range rule.SetHeader {
 				headerName := textproto.CanonicalMIMEHeaderKey(strings.TrimSpace(k))
 				if headerName == "" {
 					return nil, fmt.Errorf("rule[%d].set_header contains an empty header name", i)
 				}
-				if _, err := renderSecretTemplate(v, secretValues); err != nil {
+				header, err := compileHeader(v, secretValues)
+				if err != nil {
 					return nil, fmt.Errorf("rule[%d].set_header[%q]: %w", i, k, err)
 				}
 				if headerName == "Authorization" {
 					hasAuthorizationHeader = true
 				}
-				compiled.setHeader[headerName] = v
+				compiled.setHeader[headerName] = header
 			}
 			if hasAuthorizationHeader && rule.SetBasicAuth != nil {
 				return nil, fmt.Errorf(
@@ -115,6 +116,7 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					secretAlias,
 				)
 			}
+			compiled.basicSecret = secretValue
 			compiled.setBasicAuthHeader = "Basic " + base64.StdEncoding.EncodeToString(
 				[]byte(username+":"+secretValue),
 			)
@@ -213,21 +215,28 @@ func (r compiledRule) matchesRequest(req *http.Request) bool {
 	return false
 }
 
-func (r compiledRule) apply(req *http.Request, secretValues map[string]string, enforce bool) error {
-	for headerName, tmpl := range r.setHeader {
-		value, err := renderSecretTemplate(tmpl, secretValues)
-		if err != nil {
-			return err
+func (r compiledRule) apply(req *http.Request, enforce bool, state *egressRequest) {
+	for name, header := range r.setHeader {
+		req.Header.Set(name, header.value)
+		for _, secret := range header.secrets {
+			state.protect(secret)
 		}
-		req.Header.Set(headerName, value)
+		if requiresCredentialRule(name, nil) {
+			state.protect(header.value)
+			if name == "Authorization" {
+				_, token, _ := strings.Cut(header.value, " ")
+				state.protect(token)
+			}
+		}
 	}
 	for _, repl := range r.replacePlaceholder {
-		applyCompiledPlaceholderReplacement(req, repl, enforce)
+		applyCompiledPlaceholderReplacement(req, repl, enforce, state)
 	}
 	if r.setBasicAuthHeader != "" {
 		req.Header.Set("Authorization", r.setBasicAuthHeader)
+		state.protect(r.basicSecret)
+		state.protect(strings.TrimPrefix(r.setBasicAuthHeader, "Basic "))
 	}
-	return nil
 }
 
 func (repl compiledPlaceholderReplacement) matchesHeader(name string, values []string) bool {
@@ -247,6 +256,7 @@ func applyCompiledPlaceholderReplacement(
 	req *http.Request,
 	repl compiledPlaceholderReplacement,
 	enforce bool,
+	state *egressRequest,
 ) {
 	if req == nil || repl.placeholder == "" {
 		return
@@ -255,6 +265,7 @@ func applyCompiledPlaceholderReplacement(
 	if repl.headerName != "" {
 		if repl.matchesHeader(repl.headerName, req.Header.Values(repl.headerName)) {
 			req.Header.Set(repl.headerName, repl.credentialHeaderValue)
+			state.protect(repl.secretValue)
 		}
 	} else if repl.inHeader {
 		for headerName, values := range req.Header {
@@ -271,6 +282,7 @@ func applyCompiledPlaceholderReplacement(
 				changed = true
 			}
 			if changed {
+				state.protect(repl.secretValue)
 				req.Header[headerName] = values
 			}
 		}
@@ -295,6 +307,8 @@ func applyCompiledPlaceholderReplacement(
 			query[key] = values
 		}
 		if changed {
+			state.protect(repl.secretValue)
+			state.protect(url.QueryEscape(repl.secretValue))
 			req.URL.RawQuery = query.Encode()
 			req.RequestURI = req.URL.RequestURI()
 		}
@@ -319,6 +333,8 @@ func applyCompiledPlaceholderReplacement(
 			}
 		}
 		if pathChanged {
+			state.protect(repl.secretValue)
+			state.protect(url.PathEscape(repl.secretValue))
 			req.RequestURI = req.URL.RequestURI()
 		}
 	}

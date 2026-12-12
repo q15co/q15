@@ -1,6 +1,6 @@
 module github.com/q15co/q15/systems/exec
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/q15co/q15/libs/exec-contract v0.0.0
@@ -10,9 +10,9 @@ require (
 )
 
 require (
-	golang.org/x/net v0.62.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260526163538-3dc84a4a5aaa // indirect
 )
 

@@ -151,7 +151,12 @@ func TestReviewPreservesClientHeaders(t *testing.T) {
 			want.Del("Keep-Alive")
 			want.Del("Te")
 			want.Del("Proxy-Authorization")
-			input := buildDecisionInput(req, target, nil, nil)
+			input := (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+				req,
+				target,
+				nil,
+				nil,
+			)
 			prepareReviewedMetadata(req, target)
 			if !maps.EqualFunc(req.Header, want, slices.Equal) {
 				t.Fatalf("upstream headers = %v, want %v", req.Header, want)
@@ -197,7 +202,6 @@ func TestReviewedRequestMasksManagedHeaders(t *testing.T) {
 			Decision: &policy.Decision{Mode: policy.DecisionEnforce, Model: "review-test"},
 		},
 		compiledRules: rules,
-		secretValues:  map[string]string{"api": secret},
 		reviewer: reviewerFunc(func(_ context.Context, input ReviewInput) (ReviewResult, error) {
 			reviewed = input.Host == "service.example.test" && input.Path == "/resource"
 			if input.Headers.Get("Authorization") != managedCredential ||

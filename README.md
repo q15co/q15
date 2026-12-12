@@ -139,7 +139,7 @@ first, and it will be taken to a private channel from there.
 
 ## Development
 
-The repository is a Go workspace (Go 1.27.4, pinned in [go.work](go.work)) with a Vite UI under
+The repository is a Go workspace (Go 1.27.5, pinned in [go.work](go.work)) with a Vite UI under
 `systems/web/ui` (Node 24.21.0 and pnpm 12.8.1, pinned in
 [scripts/tool-versions.sh](scripts/tool-versions.sh)).
 

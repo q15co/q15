@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -41,7 +40,6 @@ type Server struct {
 	stopErr  error
 
 	compiledRules []compiledRule
-	secretValues  map[string]string
 	mitmAction    *goproxy.ConnectAction
 	egress        policy.Egress
 	bodyScanner   bodyScanner
@@ -112,7 +110,6 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		errCh:         make(chan error, 1),
 		ca:            ca,
 		compiledRules: compiledRules,
-		secretValues:  maps.Clone(cfg.SecretValues),
 		egress:        egress,
 		bodyScanner:   bodyScanner,
 		reviewer:      limitReviews(cfg.Reviewer),
@@ -293,7 +290,7 @@ func (s *Server) handleRequest(
 			if problem := s.reviewMetadataProblem(req, target, rules); problem != "" {
 				input.Omissions = []string{problem}
 			} else {
-				input = buildDecisionInput(req, target, body, rules)
+				input = s.bodyScanner.buildDecisionInput(req, target, body, rules)
 			}
 			if resp := s.checkReview(req, state, target, input, body); resp != nil {
 				return req, resp
@@ -334,14 +331,7 @@ func (s *Server) prepareUpstream(
 		if !enforce && !rule.matchesRequest(req) {
 			continue
 		}
-		if err := rule.apply(req, s.secretValues, enforce); err != nil {
-			slog.Warn("proxy mutation failed", "rule", displayRuleName(rule))
-			return scanResult{}, proxyResponse(
-				req,
-				http.StatusBadGateway,
-				"q15-proxy could not render a request rule\n",
-			)
-		}
+		rule.apply(req, enforce, state)
 	}
 	scan := s.bodyScanner.scan(req, body)
 	if scan.reason != "" {
@@ -365,11 +355,4 @@ func (s *Server) handleResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *htt
 		resp.Header.Del(egressBlockHeader)
 	}
 	return resp
-}
-
-func displayRuleName(r compiledRule) string {
-	if strings.TrimSpace(r.name) != "" {
-		return r.name
-	}
-	return "<unnamed>"
 }

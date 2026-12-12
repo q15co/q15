@@ -135,6 +135,16 @@ const egressDetails = (value: unknown): value is EgressDetails =>
   egressEntry(value.entry) &&
   typeof value.url === "string" &&
   typeof value.body === "string" &&
+  (value.body_bytes === undefined ||
+    (typeof value.body_bytes === "number" &&
+      Number.isSafeInteger(value.body_bytes) &&
+      value.body_bytes >= 0)) &&
+  optionalBool(value.partial) &&
+  optionalBool(value.location_metadata) &&
+  (value.images === undefined ||
+    (stringArray(value.images) &&
+      value.images.length <= 4 &&
+      value.images.every((image) => image.startsWith("iVBOR") || image.startsWith("/9j/")))) &&
   stringArray(value.headers);
 
 function isServerFrame(f: Frame): f is ServerFrame {

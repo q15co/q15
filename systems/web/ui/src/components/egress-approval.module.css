@@ -237,6 +237,25 @@
   margin: 0;
 }
 
+.evidence {
+  min-inline-size: 0;
+}
+
+.image {
+  display: block;
+  max-inline-size: 100%;
+  margin-block-start: var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.warning {
+  margin-block: var(--space-2);
+  font-size: var(--font-sm);
+  color: var(--foreground);
+  border-inline-start: 0.25rem solid var(--primary);
+  padding-inline-start: var(--space-2);
+}
+
 .preview {
   margin: var(--space-2) 0 0;
   overflow-wrap: anywhere;

@@ -210,6 +210,10 @@ export interface EgressDetails {
   url: string;
   headers: string[];
   body: string;
+  body_bytes?: number;
+  partial?: boolean;
+  location_metadata?: boolean;
+  images?: string[];
 }
 
 export interface EgressResult {

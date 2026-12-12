@@ -8,31 +8,31 @@ import (
 
 var secretTemplateRE = regexp.MustCompile(`\{\{\s*secret\.([a-z0-9_-]+)\s*\}\}`)
 
-func renderSecretTemplate(raw string, secretValues map[string]string) (string, error) {
-	if !strings.Contains(raw, "{{") {
-		return raw, nil
+type compiledHeader struct {
+	value   string
+	secrets []string
+}
+
+func compileHeader(raw string, secretValues map[string]string) (compiledHeader, error) {
+	matches := secretTemplateRE.FindAllStringSubmatchIndex(raw, -1)
+	if len(matches) == 0 {
+		return compiledHeader{value: raw}, nil
 	}
 
-	var firstErr error
-	out := secretTemplateRE.ReplaceAllStringFunc(raw, func(match string) string {
-		if firstErr != nil {
-			return match
+	var value strings.Builder
+	var secrets []string
+	start := 0
+	for _, match := range matches {
+		alias := raw[match[2]:match[3]]
+		secret := strings.TrimSpace(secretValues[alias])
+		if secret == "" {
+			return compiledHeader{}, fmt.Errorf("missing secret value for alias %q", alias)
 		}
-		sub := secretTemplateRE.FindStringSubmatch(match)
-		if len(sub) != 2 {
-			firstErr = fmt.Errorf("invalid secret template %q", match)
-			return match
-		}
-		alias := strings.ToLower(strings.TrimSpace(sub[1]))
-		value := strings.TrimSpace(secretValues[alias])
-		if value == "" {
-			firstErr = fmt.Errorf("missing secret value for alias %q", alias)
-			return match
-		}
-		return value
-	})
-	if firstErr != nil {
-		return "", firstErr
+		value.WriteString(raw[start:match[0]])
+		value.WriteString(secret)
+		secrets = append(secrets, secret)
+		start = match[1]
 	}
-	return out, nil
+	value.WriteString(raw[start:])
+	return compiledHeader{value: value.String(), secrets: secrets}, nil
 }

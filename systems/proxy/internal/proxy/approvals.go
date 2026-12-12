@@ -20,17 +20,22 @@ import (
 const (
 	approvalLifetime    = 10 * time.Minute
 	maxPendingApprovals = 64
+	maxPendingBytes     = 64 << 20
 	maxApprovalHeaders  = 8 << 10
 )
 
 type pendingRequest struct {
-	target destination
-	entry  approval.EgressEntry
-	req    *http.Request
-	body   []byte
-	text   string
-	timer  *time.Timer
-	seen   bool
+	target           destination
+	entry            approval.EgressEntry
+	req              *http.Request
+	body             []byte
+	text             string
+	images           []string
+	partial          bool
+	locationMetadata bool
+	size             int
+	timer            *time.Timer
+	seen             bool
 }
 
 type pendingApprovals struct {
@@ -60,10 +65,23 @@ func (s *Server) saveHeldRequest(
 			}
 		}
 	}
+	size += len(body) + len(input.BodyText)
+	for _, preview := range input.Images {
+		size += len(preview)
+	}
 	queue := &s.approvals
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	if queue.closed || len(queue.requests) >= maxPendingApprovals {
+		return ""
+	}
+	// The queue holds at most 64 items. Derive usage under the lock so
+	// expiry, cancellation and approval cannot drift from a separate counter.
+	available := maxPendingBytes
+	for _, pending := range queue.requests {
+		available -= pending.size
+	}
+	if size > available {
 		return ""
 	}
 	if queue.requests == nil {
@@ -82,6 +100,8 @@ func (s *Server) saveHeldRequest(
 			ExpiresAt: time.Now().Add(approvalLifetime).UTC(),
 		},
 		req: snapshot, body: slices.Clone(body), text: input.BodyText,
+		size: size, images: slices.Clone(input.Images), partial: len(input.Partial) > 0,
+		locationMetadata: input.LocationMetadata,
 	}
 	entry.timer = time.AfterFunc(approvalLifetime, func() {
 		queue.mu.Lock()
@@ -164,6 +184,8 @@ func (pending *pendingRequest) details() *approval.EgressDetails {
 	slices.Sort(headers)
 	return &approval.EgressDetails{
 		Entry: pending.entry, URL: pending.req.URL.Redacted(), Headers: headers, Body: pending.text,
+		BodyBytes: len(pending.body), Images: slices.Clone(pending.images),
+		Partial: pending.partial, LocationMetadata: pending.locationMetadata,
 	}
 }
 

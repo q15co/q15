@@ -115,7 +115,7 @@ func requiresCredentialRule(name string, rules []compiledRule) bool {
 		return true
 	}
 	for _, rule := range rules {
-		if template, ok := rule.setHeader[name]; ok && secretTemplateRE.MatchString(template) {
+		if len(rule.setHeader[name].secrets) != 0 {
 			return true
 		}
 		for _, replacement := range rule.replacePlaceholder {

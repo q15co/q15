@@ -159,3 +159,50 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 	}
 
 }
+
+func TestApprovalPreviewAndQueueBudget(t *testing.T) {
+	s := &Server{}
+	t.Cleanup(s.approvals.close)
+	req := httptest.NewRequest("POST", "https://example.test/asset", nil)
+	data := reviewPNG(t, 60, 30)
+	input := reviewBody(t, data, "image/png")
+	input.Partial = []string{"sampled_text"}
+	input.LocationMetadata = true
+	hold := func() string {
+		return s.saveHeldRequest(
+			req,
+			destination{host: "example.test", port: 443},
+			input,
+			data,
+			nil,
+		)
+	}
+	first := hold()
+	if first == "" {
+		t.Fatal("missing hold")
+	}
+	details := s.EgressApproval(
+		t.Context(),
+		approval.EgressRequest{Action: "inspect", ID: first},
+	).Details
+	if details == nil || !details.Partial || !details.LocationMetadata ||
+		!slices.Equal(details.Images, input.Images) ||
+		len(details.Images) != 1 ||
+		details.BodyBytes != len(data) {
+		t.Fatal("preview was lost")
+	}
+	s.approvals.mu.Lock()
+	pending := s.approvals.requests[first]
+	if pending.size < len(data)+len(input.Images[0])+len(input.BodyText) {
+		t.Error("missing retained bytes")
+	}
+	pending.size = maxPendingBytes - 1
+	s.approvals.mu.Unlock()
+	if hold() != "" {
+		t.Error("queue exceeded byte budget")
+	}
+	s.EgressApproval(t.Context(), approval.EgressRequest{Action: "deny", ID: first})
+	if hold() == "" {
+		t.Error("queue capacity not restored after denial")
+	}
+}
