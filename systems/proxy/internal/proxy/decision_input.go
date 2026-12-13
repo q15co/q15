@@ -37,10 +37,17 @@ type ReviewInput struct {
 	Partial          []string    `json:"partial_review,omitempty"`
 	Omissions        []string    `json:"omissions,omitempty"`
 	Images           []string    `json:"-"`
+	ReturnedTokens   int         `json:"temporary_tokens_returned_to_source,omitempty"`
 	markerMatch      bool
+	localCredential  bool
 }
 
-func (scanner bodyScanner) buildDecisionInput(
+type reviewBuilder struct {
+	scanner bodyScanner
+	guard   credentialGuard
+}
+
+func (b reviewBuilder) buildDecisionInput(
 	req *http.Request,
 	target destination,
 	body []byte,
@@ -90,19 +97,31 @@ func (scanner bodyScanner) buildDecisionInput(
 		input.BodyBytes = len(body)
 		evidence := bodyEvidence{
 			done:             req.Context().Done(),
-			scanner:          scanner,
-			decodedRemaining: scanner.maxBodyBytes,
-			payloadRemaining: scanner.maxBodyBytes,
+			scanner:          b.scanner,
+			guard:            b.guard,
+			decodedRemaining: b.scanner.maxBodyBytes,
+			payloadRemaining: b.scanner.maxBodyBytes,
 			input:            &input,
 		}
 		text, problem := evidence.extract(body, req.Header, 0)
 		if problem != "" {
 			input.Omissions = append(input.Omissions, problem)
 		} else {
-			input.BodyText = evidence.sample(text)
+			evidence.checkMarkers(text)
+			if b.guard.sensitive(text) {
+				input.localCredential = true
+				input.BodyText = withheldCredential
+			} else {
+				input.BodyText = evidence.sample(text)
+			}
 		}
 	}
 	maskReviewCredentials(&input, rules)
+	if b.guard.metadata(input) {
+		input.localCredential = true
+		input.Path, input.ContentType = "", ""
+		input.Query, input.Headers = nil, nil
+	}
 	return input
 }
 
@@ -142,8 +161,13 @@ func maskReviewCredentials(input *ReviewInput, rules []compiledRule) {
 				)
 			}
 			if replacement.inQuery {
-				for _, values := range input.Query {
+				for name, values := range input.Query {
 					for i, value := range values {
+						if credentialField(name) &&
+							strings.Contains(value, replacement.placeholder) {
+							values[i] = managedCredential
+							continue
+						}
 						values[i] = strings.ReplaceAll(
 							value,
 							replacement.placeholder,

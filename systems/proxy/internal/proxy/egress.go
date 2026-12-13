@@ -118,6 +118,9 @@ func connectAuthority(raw string, target destination) string {
 type egressRequest struct {
 	trace       string
 	injected    []string
+	approval    *pendingRequest
+	tunneled    bool
+	tokens      *tokenExchange
 	clientConn  net.Conn
 	refused     bool
 	bodyBlocked bool
@@ -128,6 +131,7 @@ func requestEgressState(ctx *goproxy.ProxyCtx, req *http.Request) *egressRequest
 	if connect, ok := ctx.UserData.(*egressRequest); ok {
 		state.trace = connect.trace
 		state.clientConn = connect.clientConn
+		state.tunneled = true
 	} else {
 		state.trace = proxytrace.FromAuthorization(req.Header.Get("Proxy-Authorization"))
 		state.clientConn, _ = req.Context().Value(clientConnKey{}).(net.Conn)
@@ -226,7 +230,27 @@ func logAccess(
 }
 
 func roundTripUpstream(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response, error) {
+	state, _ := ctx.UserData.(*egressRequest)
+	if state != nil && state.approval != nil && !state.connected(req) {
+		state.approval.finish("expired", 0)
+		return proxyResponse(req, http.StatusForbidden, "q15-proxy approval expired.\n"), nil
+	}
+	if state != nil && state.tokens != nil && !state.tokens.active() {
+		state.approval.finish("blocked", 0)
+		return proxyResponse(
+			req,
+			http.StatusForbidden,
+			"q15-proxy temporary credential expired.\n",
+		), nil
+	}
 	resp, err := ctx.Proxy.Tr.RoundTrip(req)
+	if state != nil {
+		if err != nil {
+			state.approval.finish("delivery_unknown", 0)
+		} else {
+			state.approval.finish("sent", resp.StatusCode)
+		}
+	}
 	if err != nil {
 		return proxyResponse(
 			req,
@@ -234,8 +258,11 @@ func roundTripUpstream(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response
 			"q15-proxy could not reach the upstream destination\n",
 		), nil
 	}
-	if state, ok := ctx.UserData.(*egressRequest); ok && len(state.injected) != 0 {
-		return guardResponse(req, resp, state.injected), nil
+	if state != nil && len(state.injected) != 0 {
+		resp = guardResponse(req, resp, state.injected)
+	}
+	if state != nil && state.tokens != nil && state.tokens.binding.issuer != nil {
+		resp = state.tokens.rewriteResponse(req, resp)
 	}
 	return resp, nil
 }

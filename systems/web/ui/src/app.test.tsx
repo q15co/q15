@@ -125,6 +125,7 @@ describe("app lifecycle and interaction", () => {
     emit({ status: "details", details });
     expect(screen.getByText(/Synthetic private note/u)).toBeDefined();
     expect(screen.getByText(/Only part of this body/u)).toBeDefined();
+    expect(screen.getByText(/Approval resumes the original request/u)).toBeDefined();
     expect(screen.getByText(/location metadata/u)).toBeDefined();
     expect(screen.getByAltText("Review preview 1").getAttribute("src")).toBe(
       "data:image/png;base64,iVBORw0KGgo=",

@@ -9,7 +9,7 @@ const SocketPath = "/run/q15-egress/approval.sock"
 // Endpoint accepts approval commands over the private socket.
 const Endpoint = "/v1/egress"
 
-// EgressRequest addresses a single saved request by its proxy-issued ID.
+// EgressRequest addresses a pending request by its proxy-issued ID.
 type EgressRequest struct {
 	Action string `json:"action"`
 	ID     string `json:"id,omitempty"`
@@ -24,7 +24,7 @@ type EgressEntry struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
-// EgressDetails presents the saved request before credentials are injected.
+// EgressDetails presents a redacted preview before credentials are injected.
 type EgressDetails struct {
 	Entry            EgressEntry `json:"entry"`
 	URL              string      `json:"url"`

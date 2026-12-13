@@ -35,7 +35,7 @@ func reviewBody(t *testing.T, data []byte, kind string) ReviewInput {
 	t.Helper()
 	req := httptest.NewRequest("POST", "https://example.test/upload", nil)
 	req.Header.Set("Content-Type", kind)
-	return (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+	return (reviewBuilder{scanner: bodyScanner{maxBodyBytes: defaultMaxBodyBytes}}).buildDecisionInput(
 		req,
 		destination{host: "example.test", port: 443},
 		data,

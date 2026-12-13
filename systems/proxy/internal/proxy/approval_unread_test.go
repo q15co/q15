@@ -48,10 +48,10 @@ func TestApprovalUnreadTracksUnviewedPendingRequests(t *testing.T) {
 			nil,
 			[]string{disclosureRisk},
 		)
-		if id == "" {
+		if id == nil {
 			t.Fatal("hold was not saved")
 		}
-		return id
+		return id.entry.ID
 	}
 	expectCount(0)
 	first := hold()

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/q15co/q15/libs/proxy-contract/approval"
 	"github.com/q15co/q15/libs/proxy-contract/policy"
@@ -36,8 +37,9 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 				err,
 			)
 		}
-		w.Header().Set("Location", "/redirect")
-		w.WriteHeader(http.StatusTemporaryRedirect)
+		w.Header().Set("X-Upload", "created")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, "version-123")
 	}))
 	t.Cleanup(upstream.Close)
 	srv, err := startTestProxy(t.Context(), t, Config{
@@ -64,6 +66,11 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 	}
 	client := newProxyClient(t, srv)
 	t.Cleanup(client.CloseIdleConnections)
+	type response struct {
+		code    int
+		version string
+	}
+	done := make(chan response, 1)
 	hold := func() string {
 		t.Helper()
 		req := newScanRequest(
@@ -75,18 +82,24 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 			"Proxy-Authorization",
 			"Basic "+base64.StdEncoding.EncodeToString([]byte(proxytrace.Username+":"+trace)),
 		)
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		refusals := srv.TakeRefusals(trace)
-		if resp.StatusCode != http.StatusForbidden || len(refusals) != 1 ||
-			refusals[0].GetApprovalId() == "" {
-			t.Fatalf("hold = %d, refusals = %v", resp.StatusCode, refusals)
-		}
-		return refusals[0].GetApprovalId()
+		go func() {
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Errorf("original command: %v", err)
+				done <- response{}
+				return
+			}
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			if err != nil ||
+				resp.StatusCode == http.StatusCreated && resp.Header.Get("X-Upload") != "created" {
+				t.Error("original client lost upstream response")
+			}
+			done <- response{resp.StatusCode, string(data)}
+		}()
+		return waitForHold(t, srv)
 	}
+
 	id := hold()
 	pending := srv.EgressApproval(t.Context(), approval.EgressRequest{Action: "list"}).Pending
 	if len(pending) != 1 || pending[0].ID != id || forwarded.Load() != 0 {
@@ -117,8 +130,8 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 			switch result.Status {
 			case "sent":
 				sends.Add(1)
-				if result.UpstreamStatus != http.StatusTemporaryRedirect {
-					t.Errorf("approval followed a redirect: %v", result)
+				if result.UpstreamStatus != http.StatusCreated {
+					t.Errorf("approval lost the upstream status: %v", result)
 				}
 			case "expired":
 			default:
@@ -127,6 +140,12 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 		})
 	}
 	approvals.Wait()
+	if got := <-done; got.code != http.StatusCreated || got.version != "version-123" {
+		t.Fatalf("original call = %v", got)
+	}
+	if len(srv.TakeRefusals(trace)) != 0 {
+		t.Fatal("successful command received a stale refusal")
+	}
 	if sends.Load() != 1 || forwarded.Load() != 1 || reviews.Load() != 1 {
 		t.Fatalf(
 			"sends = %d, upstream calls = %d, reviewer calls = %d",
@@ -136,7 +155,7 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 		)
 	}
 	want := []approval.Outcome{
-		{ID: id, Status: "sent", UpstreamStatus: http.StatusTemporaryRedirect},
+		{ID: id, Status: "sent", UpstreamStatus: http.StatusCreated},
 	}
 	for range 2 {
 		if got := srv.ApprovalOutcomes([]string{id, "unrelated"}); !slices.Equal(got, want) {
@@ -146,6 +165,9 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 	id = hold()
 	if result := srv.EgressApproval(t.Context(), approval.EgressRequest{Action: "deny", ID: id}); result.Status != "denied" {
 		t.Fatalf("discard = %v", result)
+	}
+	if got := <-done; got.code != http.StatusForbidden {
+		t.Fatalf("denied call = %v", got)
 	}
 	if result := srv.EgressApproval(t.Context(), approval.EgressRequest{Action: "approve", ID: id}); result.Status != "expired" ||
 		forwarded.Load() != 1 {
@@ -168,7 +190,7 @@ func TestApprovalPreviewAndQueueBudget(t *testing.T) {
 	input := reviewBody(t, data, "image/png")
 	input.Partial = []string{"sampled_text"}
 	input.LocationMetadata = true
-	hold := func() string {
+	hold := func() *pendingRequest {
 		return s.saveHeldRequest(
 			req,
 			destination{host: "example.test", port: 443},
@@ -177,10 +199,11 @@ func TestApprovalPreviewAndQueueBudget(t *testing.T) {
 			nil,
 		)
 	}
-	first := hold()
-	if first == "" {
+	held := hold()
+	if held == nil {
 		t.Fatal("missing hold")
 	}
+	first := held.entry.ID
 	details := s.EgressApproval(
 		t.Context(),
 		approval.EgressRequest{Action: "inspect", ID: first},
@@ -198,11 +221,68 @@ func TestApprovalPreviewAndQueueBudget(t *testing.T) {
 	}
 	pending.size = maxPendingBytes - 1
 	s.approvals.mu.Unlock()
-	if hold() != "" {
+	if hold() != nil {
 		t.Error("queue exceeded byte budget")
 	}
 	s.EgressApproval(t.Context(), approval.EgressRequest{Action: "deny", ID: first})
-	if hold() == "" {
+	if hold() == nil {
 		t.Error("queue capacity not restored after denial")
+	}
+}
+
+func waitForHold(t *testing.T, s *Server) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for {
+		_, changed := s.approvals.unreadSnapshot()
+		if entries := s.approvals.list(false); len(entries) != 0 {
+			return entries[0].ID
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for hold")
+		}
+	}
+}
+
+func TestAbandonedApprovalCannotSend(t *testing.T) {
+	for _, scenario := range []string{"expired", "canceled", "shutdown"} {
+		t.Run(scenario, func(t *testing.T) {
+			s := &Server{}
+			t.Cleanup(s.approvals.close)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, "POST", "https://example.test/", nil)
+			pending := s.saveHeldRequest(
+				req,
+				destination{host: "example.test", port: 443},
+				ReviewInput{},
+				nil,
+				nil,
+			)
+			done := make(chan bool, 1)
+			go func() { done <- s.awaitApproval(req, &egressRequest{}, pending) }()
+			switch scenario {
+			case "expired":
+				pending.expire()
+			case "canceled":
+				cancel()
+			case "shutdown":
+				s.approvals.close()
+			}
+			select {
+			case approved := <-done:
+				if approved {
+					t.Fatal("abandoned request approved")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("waiting client was not released")
+			}
+			if got := s.EgressApproval(t.Context(), approval.EgressRequest{Action: "approve", ID: pending.entry.ID}); got.Status != "expired" {
+				t.Fatalf("stale approval = %v", got)
+			}
+		})
 	}
 }

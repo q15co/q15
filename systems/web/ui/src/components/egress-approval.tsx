@@ -14,7 +14,7 @@ const riskLabels: Readonly<Record<string, string>> = {
   reputational_risk: "Reputational risk",
 };
 
-const expiryTime = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const expiryTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 
 function Expiry({ timestamp }: { timestamp: string }) {
   const date = new Date(timestamp);
@@ -51,7 +51,7 @@ function approvalStatus(result: EgressResult): string {
     case "denied":
       return "Request discarded.";
     case "expired":
-      return "This request expired or was already resolved.";
+      return "The client disconnected, the request expired or was already resolved.";
     case "blocked":
       return "The proxy's network policy blocked this request.";
     case "delivery_unknown":
@@ -208,6 +208,10 @@ export function EgressApproval({
               </div>
             </dl>
             <div className={styles.evidence}>
+              <p className={styles.waiting}>
+                Approval resumes the original request. If the client disconnects, the request
+                expires.
+              </p>
               {details.headers.length > 0 && (
                 <details className={styles.headers}>
                   <summary>

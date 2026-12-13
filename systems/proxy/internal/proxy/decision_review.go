@@ -17,10 +17,14 @@ func (s *Server) reviewRequest(
 	body []byte,
 ) (ReviewResult, string) {
 	switch {
+	case input.markerMatch:
+		return ReviewResult{Recommendation: ReviewHold}, "decision_preflight_block"
 	case len(input.Omissions) > 0, len(req.Trailer) > 0, requestsProtocolUpgrade(req.Header):
 		return ReviewResult{Recommendation: ReviewUncertain}, "decision_incomplete"
-	case input.markerMatch || s.reviewPreflightBlocked(req, body, input.BodyText):
+	case s.reviewPreflightBlocked(req, body, input.BodyText):
 		return ReviewResult{Recommendation: ReviewHold}, "decision_preflight_block"
+	case input.localCredential:
+		return credentialHold(), "decision_hold"
 	}
 	result, err := s.reviewer.Review(req.Context(), input)
 	switch {
@@ -106,22 +110,32 @@ func (s *Server) checkReview(
 		}
 		return refuseIncompleteReview(req, state, target, problem)
 	}
-	logAccess(req.Context(), req.Method, target, "deny", "", slog.String("reason", reason))
-	state.bodyBlocked = true
 	status := http.StatusForbidden
 	message := "q15-proxy held the request for egress review.\n"
+	if reason == "decision_hold" && state.trace != "" {
+		pending := s.saveHeldRequest(req, target, input, body, result.Risks)
+		if pending != nil {
+			if s.awaitApproval(req, state, pending) {
+				state.approval = pending
+				return nil
+			}
+			s.refusals.record(
+				state.trace,
+				&proxypb.Refusal{
+					Destination: target.String(),
+					Code:        reason,
+					ApprovalId:  pending.entry.ID,
+				},
+			)
+			message = "q15-proxy did not send this request. The approval was declined or expired.\n"
+		}
+	}
+	logAccess(req.Context(), req.Method, target, "deny", "", slog.String("reason", reason))
+	state.bodyBlocked = true
 	if reason == "decision_unavailable" || reason == "decision_timeout" ||
 		reason == "decision_overloaded" {
 		status = http.StatusServiceUnavailable
 		message = "q15-proxy could not obtain an egress review decision.\n"
-	}
-	if reason == "decision_hold" && state.trace != "" {
-		if id := s.saveHeldRequest(req, target, input, body, result.Risks); id != "" {
-			s.refusals.record(state.trace, &proxypb.Refusal{
-				Destination: target.String(), Code: reason, ApprovalId: id,
-			})
-			message = "q15-proxy held this request. Review it in q15-web under Approvals (" + id + ").\n"
-		}
 	}
 	resp := proxyResponse(req, status, message)
 	if reason == "decision_overloaded" {

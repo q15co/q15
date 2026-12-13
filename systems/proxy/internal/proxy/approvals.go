@@ -1,41 +1,36 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
-	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/elazarl/goproxy"
 	"github.com/q15co/q15/libs/proxy-contract/approval"
 )
 
 const (
-	approvalLifetime    = 10 * time.Minute
+	approvalLifetime    = 90 * time.Second
 	maxPendingApprovals = 64
 	maxPendingBytes     = 64 << 20
 	maxApprovalHeaders  = 8 << 10
 )
 
 type pendingRequest struct {
-	target           destination
-	entry            approval.EgressEntry
-	req              *http.Request
-	body             []byte
-	text             string
-	images           []string
-	partial          bool
-	locationMetadata bool
-	size             int
-	timer            *time.Timer
-	seen             bool
+	target   destination
+	entry    approval.EgressEntry
+	preview  approval.EgressDetails
+	queue    *pendingApprovals
+	decision chan bool
+	response chan approval.EgressResult
+	size     int
+	timer    *time.Timer
+	seen     bool
 }
 
 type pendingApprovals struct {
@@ -52,16 +47,16 @@ func (s *Server) saveHeldRequest(
 	input ReviewInput,
 	body []byte,
 	risks []string,
-) string {
+) *pendingRequest {
 	size := len(req.Host) + len(req.URL.String())
 	if size > maxApprovalHeaders {
-		return ""
+		return nil
 	}
 	for key, values := range req.Header {
 		for _, value := range values {
 			size += len(key) + len(value) + 2
 			if size > maxApprovalHeaders || !utf8.ValidString(value) {
-				return ""
+				return nil
 			}
 		}
 	}
@@ -73,7 +68,7 @@ func (s *Server) saveHeldRequest(
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	if queue.closed || len(queue.requests) >= maxPendingApprovals {
-		return ""
+		return nil
 	}
 	// The queue holds at most 64 items. Derive usage under the lock so
 	// expiry, cancellation and approval cannot drift from a separate counter.
@@ -82,39 +77,46 @@ func (s *Server) saveHeldRequest(
 		available -= pending.size
 	}
 	if size > available {
-		return ""
+		return nil
 	}
 	if queue.requests == nil {
 		queue.requests = make(map[string]*pendingRequest)
 	}
 	id := rand.Text()
-	snapshot := req.Clone(context.Background())
-	snapshot.Body = http.NoBody
-	snapshot.GetBody = nil
-	snapshot.Response = nil
-	snapshot.TLS = nil
-	entry := &pendingRequest{
-		target: target,
-		entry: approval.EgressEntry{
-			ID: id, Method: req.Method, Destination: target.String(), Risks: append([]string{}, risks...),
-			ExpiresAt: time.Now().Add(approvalLifetime).UTC(),
-		},
-		req: snapshot, body: slices.Clone(body), text: input.BodyText,
-		size: size, images: slices.Clone(input.Images), partial: len(input.Partial) > 0,
-		locationMetadata: input.LocationMetadata,
+	entry := approval.EgressEntry{
+		ID: id, Method: req.Method, Destination: target.String(), Risks: append([]string{}, risks...),
+		ExpiresAt: time.Now().Add(approvalLifetime).UTC(),
 	}
-	entry.timer = time.AfterFunc(approvalLifetime, func() {
-		queue.mu.Lock()
-		defer queue.mu.Unlock()
-		if queue.requests[id] == entry {
-			delete(queue.requests, id)
-			queue.signalUnreadChange()
-			queue.recordOutcome(approval.Outcome{ID: id, Status: "expired"})
-		}
-	})
-	queue.requests[id] = entry
+	endpoint := url.URL{
+		Scheme:   req.URL.Scheme,
+		Host:     target.String(),
+		Path:     input.Path,
+		RawQuery: input.Query.Encode(),
+	}
+	headers := input.previewHeaders()
+	slices.Sort(headers)
+	pending := &pendingRequest{
+		target:   target,
+		entry:    entry,
+		size:     size,
+		queue:    queue,
+		decision: make(chan bool, 1),
+		response: make(chan approval.EgressResult, 1),
+		preview: approval.EgressDetails{
+			Entry:            entry,
+			URL:              endpoint.String(),
+			Headers:          headers,
+			Body:             input.BodyText,
+			BodyBytes:        len(body),
+			Images:           slices.Clone(input.Images),
+			Partial:          len(input.Partial) > 0 || input.localCredential,
+			LocationMetadata: input.LocationMetadata,
+		},
+	}
+	pending.timer = time.AfterFunc(approvalLifetime, pending.expire)
+	queue.requests[id] = pending
 	queue.signalUnreadChange()
-	return id
+	return pending
 }
 
 func (queue *pendingApprovals) list(markSeen bool) []approval.EgressEntry {
@@ -146,47 +148,58 @@ func (queue *pendingApprovals) find(id, action string) *pendingRequest {
 	}
 	switch action {
 	case "approve":
-		delete(queue.requests, id)
-		pending.timer.Stop()
-		queue.signalUnreadChange()
-		queue.recordOutcome(approval.Outcome{ID: id, Status: "sending"})
+		pending.resolve("sending")
 	case "deny":
-		delete(queue.requests, id)
-		pending.timer.Stop()
-		queue.signalUnreadChange()
-		queue.recordOutcome(approval.Outcome{ID: id, Status: "denied"})
+		pending.resolve("denied")
 	}
 	return pending
+}
+
+// resolve is called under the queue lock. Only the original handler can
+// send the request, and only the first resolution can wake that handler.
+func (pending *pendingRequest) resolve(status string) {
+	q := pending.queue
+	delete(q.requests, pending.entry.ID)
+	pending.timer.Stop()
+	q.signalUnreadChange()
+	q.recordOutcome(approval.Outcome{ID: pending.entry.ID, Status: status})
+	pending.decision <- status == "sending"
+}
+
+func (pending *pendingRequest) expire() {
+	q := pending.queue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.requests[pending.entry.ID] == pending {
+		pending.resolve("expired")
+	}
+}
+
+func (pending *pendingRequest) finish(status string, code int) {
+	if pending == nil {
+		return
+	}
+	q := pending.queue
+	q.mu.Lock()
+	if !q.closed {
+		q.recordOutcome(
+			approval.Outcome{ID: pending.entry.ID, Status: status, UpstreamStatus: code},
+		)
+	}
+	q.mu.Unlock()
+	pending.response <- approval.EgressResult{Status: status, UpstreamStatus: code}
 }
 
 func (queue *pendingApprovals) close() {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	for _, pending := range queue.requests {
-		pending.timer.Stop()
+		pending.resolve("expired")
 	}
 	queue.closed = true
 	queue.signalUnreadChange()
 	clear(queue.requests)
 	queue.outcomes = nil
-}
-
-func (pending *pendingRequest) details() *approval.EgressDetails {
-	headers := make([]string, 0, len(pending.req.Header)+1)
-	for name, values := range pending.req.Header {
-		for _, value := range values {
-			headers = append(headers, name+": "+value)
-		}
-	}
-	if pending.req.Host != "" {
-		headers = append(headers, "Host: "+pending.req.Host)
-	}
-	slices.Sort(headers)
-	return &approval.EgressDetails{
-		Entry: pending.entry, URL: pending.req.URL.Redacted(), Headers: headers, Body: pending.text,
-		BodyBytes: len(pending.body), Images: slices.Clone(pending.images),
-		Partial: pending.partial, LocationMetadata: pending.locationMetadata,
-	}
 }
 
 // EgressApproval reads or resolves a hold over the private approval socket.
@@ -212,11 +225,11 @@ func (s *Server) EgressApproval(
 	}
 	switch request.Action {
 	case "inspect":
-		return approval.EgressResult{Status: "details", Details: pending.details()}
+		return approval.EgressResult{Status: "details", Details: &pending.preview}
 	case "deny":
 		logAccess(
 			ctx,
-			pending.req.Method,
+			pending.entry.Method,
 			pending.target,
 			"user_denied",
 			"",
@@ -224,65 +237,11 @@ func (s *Server) EgressApproval(
 		)
 		return approval.EgressResult{Status: "denied"}
 	default:
-		result := s.forwardApproval(ctx, pending)
-		s.approvals.mu.Lock()
-		s.approvals.recordOutcome(approval.Outcome{
-			ID: request.ID, Status: result.Status, UpstreamStatus: result.UpstreamStatus,
-		})
-		s.approvals.mu.Unlock()
-		return result
-	}
-}
-
-func (s *Server) forwardApproval(
-	ctx context.Context,
-	pending *pendingRequest,
-) approval.EgressResult {
-	req := pending.req.Clone(ctx)
-	if len(pending.body) != 0 {
-		req.Body = io.NopCloser(bytes.NewReader(pending.body))
-	}
-	target := pending.target
-	if s.denyRule(target) != "" {
-		return approval.EgressResult{Status: "blocked"}
-	}
-	if _, blocked := s.prepareUpstream(req, &egressRequest{}, target, pending.body); blocked != nil {
-		_ = blocked.Body.Close()
-		return approval.EgressResult{Status: "blocked"}
-	}
-	if requestsProtocolUpgrade(req.Header) {
-		return approval.EgressResult{Status: "blocked"}
-	}
-	for _, value := range req.Header.Values("Connection") {
-		for name := range strings.SplitSeq(value, ",") {
-			req.Header.Del(strings.TrimSpace(name))
+		select {
+		case result := <-pending.response:
+			return result
+		case <-ctx.Done():
+			return approval.EgressResult{Status: "delivery_unknown"}
 		}
 	}
-	goproxy.RemoveProxyHeaders(&goproxy.ProxyCtx{Proxy: s.forwardProxy}, req)
-	transport := s.forwardProxy.Tr.Clone()
-	transport.DisableKeepAlives = true
-	defer transport.CloseIdleConnections()
-	resp, err := transport.RoundTrip(req)
-	if err != nil {
-		logAccess(
-			ctx,
-			req.Method,
-			target,
-			"approved_delivery_unknown",
-			"",
-			slog.String("approval_id", pending.entry.ID),
-		)
-		return approval.EgressResult{Status: "delivery_unknown"}
-	}
-	_ = resp.Body.Close()
-	logAccess(
-		ctx,
-		req.Method,
-		target,
-		"user_approved",
-		"",
-		slog.String("approval_id", pending.entry.ID),
-		slog.Int("upstream_status", resp.StatusCode),
-	)
-	return approval.EgressResult{Status: "sent", UpstreamStatus: resp.StatusCode}
 }

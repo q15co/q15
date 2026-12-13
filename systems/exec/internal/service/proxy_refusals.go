@@ -39,7 +39,7 @@ func traceProxyEnv(env []string) string {
 }
 
 func (m *Manager) sessionProxyRefusals(trace string) []*execpb.ProxyRefusal {
-	if trace == "" {
+	if trace == "" || m.takeProxyRefusals == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

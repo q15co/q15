@@ -110,7 +110,7 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 				input.Path != "/"+pathSecret+"/[managed credential].narinfo" ||
 				input.Query.Get(
 					"token",
-				) != query+"[managed credential]" || input.BodyText != payload ||
+				) != "[managed credential]" || input.BodyText != payload ||
 				input.Headers.Get("X-Client-Tag") != "fixture-tag" ||
 				input.Headers.Get("X-Client-Connection") != "" {
 				t.Error("reviewer did not receive the request before credential injection")

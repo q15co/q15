@@ -44,10 +44,11 @@ func (c Config) Validate() error {
 	if c.Egress == nil {
 		return errors.New("egress is required")
 	}
-	if _, err := c.Egress.Normalize(); err != nil {
+	egress, err := c.Egress.Normalize()
+	if err != nil {
 		return err
 	}
-	return validateProxy(c.Proxy)
+	return validateProxy(c.Proxy, egress.Tunnel)
 }
 
 // checkSchemaVersion reports whether this build can read a policy written at
@@ -78,7 +79,7 @@ func checkSchemaVersion(have, want int) error {
 
 // validateProxy validates the policy against its own canonical form, so a
 // policy that is accepted here resolves to the same rules the proxy serves.
-func validateProxy(proxy Proxy) error {
+func validateProxy(proxy Proxy, tunnels []TunnelRule) error {
 	secretAliases, err := proxy.NormalizedSecrets()
 	if err != nil {
 		return fmt.Errorf("secrets: %w", err)
@@ -112,6 +113,9 @@ func validateProxy(proxy Proxy) error {
 		}
 
 		hasAuthorizationHeader := false
+		if err := validateTokenRule(rule, tunnels); err != nil {
+			return fmt.Errorf("rules[%d].response_tokens: %w", i, err)
+		}
 		for headerName := range rule.SetHeader {
 			trimmedName := strings.TrimSpace(headerName)
 			if trimmedName == "" {

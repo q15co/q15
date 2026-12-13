@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 	"google.golang.org/grpc"
@@ -57,4 +58,30 @@ func (c *Client) GetRuntimeInfo(ctx context.Context) (*proxypb.GetRuntimeInfoRes
 func (c *Client) TakeRefusals(ctx context.Context, trace string) ([]*proxypb.Refusal, error) {
 	response, err := c.client.TakeRefusals(ctx, &proxypb.TakeRefusalsRequest{TraceToken: trace})
 	return response.GetRefusals(), err
+}
+
+// OpenTokenSession keeps a command's temporary credentials alive until the
+// process exits, independently of the short-lived StartSession RPC.
+func (c *Client) OpenTokenSession(ctx context.Context, trace string) (func(), error) {
+	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, cancel)
+	timer := time.AfterFunc(5*time.Second, cancel)
+	stream, err := c.client.OpenTokenSession(
+		lifetime,
+		&proxypb.OpenTokenSessionRequest{TraceToken: trace},
+	)
+	if err == nil {
+		_, err = stream.Recv()
+	}
+	if !timer.Stop() && err == nil {
+		err = context.DeadlineExceeded
+	}
+	if !stop() && err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return cancel, nil
 }

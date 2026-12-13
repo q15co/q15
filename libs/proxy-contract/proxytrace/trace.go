@@ -10,6 +10,8 @@ import (
 const (
 	// Capability advertises support for command-scoped refusal retrieval.
 	Capability = "refusal_tracking"
+	// TokenSessions advertises command-scoped response credentials.
+	TokenSessions = "response_tokens"
 	// Username identifies command proxy credentials.
 	Username = "q15-exec"
 	// DestinationDenied means a destination deny rule matched the request.

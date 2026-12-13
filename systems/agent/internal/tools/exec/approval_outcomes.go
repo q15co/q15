@@ -45,8 +45,11 @@ func formatApprovalOutcome(
 		singleLine(refusal.GetDestination()),
 		singleLine(id),
 	)
-	if outcomes == nil || outcomes[id].Status == "pending" {
-		return label + "The user can review it under Approvals in q15-web. Approval sends the saved request once. Use exec_read on this session for the receipt."
+	if outcomes == nil {
+		return label + "Use exec_read on this session for the receipt. Do not retry the command."
+	}
+	if outcomes[id].Status == "pending" {
+		return label + "The user can review it under Approvals in q15-web. Approval resumes the original request. Use exec_read on this session. Do not resend it."
 	}
 	outcome := outcomes[id]
 	switch outcome.Status {
@@ -54,13 +57,13 @@ func formatApprovalOutcome(
 		return label + "Approved. The proxy is waiting for the destination's response."
 	case "sent":
 		return label + fmt.Sprintf(
-			"Approved request sent. The destination returned HTTP %d.",
+			"Approved request sent. The destination returned HTTP %d. Continue the same session and do not resend the request.",
 			outcome.UpstreamStatus,
 		)
 	case "denied":
 		return label + "The user discarded the request."
 	case "expired":
-		return label + "The hold expired before the request was sent."
+		return label + "The approval window expired or the client disconnected. The request was not sent. Do not retry without permission."
 	case "blocked":
 		return label + "The proxy's network policy blocked the approved request."
 	case "delivery_unknown":

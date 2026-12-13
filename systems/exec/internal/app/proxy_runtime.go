@@ -37,10 +37,11 @@ var systemCABundlePaths = []string{
 }
 
 type proxySessionProfile struct {
-	Enabled        bool
-	PolicyRevision string
-	Env            []string
-	TakeRefusals   func(context.Context, string) ([]*proxypb.Refusal, error)
+	Enabled          bool
+	PolicyRevision   string
+	Env              []string
+	TakeRefusals     func(context.Context, string) ([]*proxypb.Refusal, error)
+	OpenTokenSession func(context.Context, string) (func(), error)
 }
 
 func bootstrapProxyRuntime(
@@ -83,11 +84,13 @@ func bootstrapProxyRuntime(
 	for _, capability := range info.GetCapabilities() {
 		if capability.GetName() == proxytrace.Capability && capability.GetEnabled() {
 			profile.TakeRefusals = client.TakeRefusals
-			return profile, func() {
-				_ = client.Close()
-				cleanup()
-			}, nil
 		}
+		if capability.GetName() == proxytrace.TokenSessions && capability.GetEnabled() {
+			profile.OpenTokenSession = client.OpenTokenSession
+		}
+	}
+	if profile.TakeRefusals != nil || profile.OpenTokenSession != nil {
+		return profile, func() { _ = client.Close(); cleanup() }, nil
 	}
 	_ = client.Close()
 	return profile, cleanup, nil

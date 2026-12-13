@@ -51,7 +51,7 @@ func (e *Exec) Definition() agent.ToolDefinition {
 			"Use wait_seconds 0 to start a long-running command and return immediately.",
 			"Set keep_stdin_open true when you plan to send input later with exec_write.",
 			"Non-zero process exit codes are returned as normal tool output with Exit-Code; inspect the payload rather than treating them as tool failures.",
-			"For a proxy hold with an approval ID, tell the user to open Approvals in q15-web. Wait for the user to resolve it and use exec_read on the same session for the receipt. Approval sends the saved request once, so do not resend it.",
+			"A proxy hold pauses the original request while the client is connected. Direct the user to Approvals in q15-web and continue the same session with exec_read. Never restart a command to resolve a hold. Check the receipt and destination state before attempting any subsequent write.",
 			"For a destination_denied proxy refusal, report the destination and matching deny rule. Suggest narrowing or removing that rule to permit the destination. The policy permits unmatched destinations and supports deny and tunnel rules.",
 			"If Output-Truncated is true and you need omitted content, re-read from an earlier event cursor with a larger max_output_chars.",
 			"Long-running process output may be pipe-buffered; for Python use python -u or flush=True when you need incremental output.",

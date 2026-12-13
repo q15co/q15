@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/q15co/q15/systems/proxy/internal/secret"
 )
 
 const maxReviewParts = 128
@@ -21,6 +23,7 @@ type bodyEvidence struct {
 	done             <-chan struct{}
 	input            *ReviewInput
 	scanner          bodyScanner
+	guard            credentialGuard
 	decodedRemaining int64
 	payloadRemaining int64
 	parts            int
@@ -43,6 +46,7 @@ func (e *bodyEvidence) checkMarkers(data []byte) {
 
 func (e *bodyEvidence) extract(body []byte, headers http.Header, depth int) ([]byte, string) {
 	codings := bodyCodings(headers)
+	var sensitiveWrapper bool
 	for {
 		var decoded []byte
 		var err error
@@ -60,7 +64,16 @@ func (e *bodyEvidence) extract(body []byte, headers http.Header, depth int) ([]b
 			var wrapped bool
 			decoded, wrapped = decodeDecisionBase64(body)
 			if !wrapped {
-				return e.content(body, headers.Get("Content-Type"), depth)
+				content, problem := e.content(body, headers.Get("Content-Type"), depth)
+				if sensitiveWrapper {
+					e.input.localCredential = true
+					return []byte(withheldCredential), problem
+				}
+				return content, problem
+			}
+			// A complete credential can itself be syntactically valid Base64.
+			if len(body) <= maxReviewTextBytes && secret.Contains(body) {
+				sensitiveWrapper = true
 			}
 			if depth >= maxDecodeLayers {
 				return nil, "body_encoding_depth"
@@ -96,6 +109,9 @@ func (e *bodyEvidence) content(body []byte, contentType string, depth int) ([]by
 		return nil, "body_too_large"
 	}
 	switch {
+	case kind == "application/x-www-form-urlencoded" && e.guard.form(body):
+		e.input.localCredential = true
+		return []byte(withheldCredential), ""
 	case imageFormat(body) != "" || supportedImage(kind):
 		return e.image(body)
 	case bytes.HasPrefix(body, []byte("data:image/")):
@@ -114,9 +130,15 @@ func (e *bodyEvidence) content(body []byte, contentType string, depth int) ([]by
 			n += size
 		}
 		e.partial("binary_content")
+		// Check past the cutoff so a credential split by sampling cannot leak
+		// a prefix. Avoid scanning the opaque payload of large attachments.
+		if n >= maxReviewTextBytes/4 && e.guard.sensitive(body[:min(len(body), n+maxTokenSize)]) {
+			e.input.localCredential = true
+			return []byte(withheldCredential), ""
+		}
 		return fmt.Appendf(nil, "%s[binary %s, %d bytes]", body[:n], kind, len(body)), ""
 	case isJSON(kind) || json.Valid(body):
-		return e.jsonImages(body, depth)
+		return e.jsonEvidence(body, depth)
 	default:
 		return body, ""
 	}
@@ -142,7 +164,10 @@ func (e *bodyEvidence) multipart(body []byte, boundary string, depth int) ([]byt
 			return nil, "too_many_parts"
 		}
 		headers := http.Header(part.Header)
-		if err := headers.Write(&text); err != nil {
+		if e.guard.metadata(ReviewInput{Headers: headers}) {
+			e.input.localCredential = true
+			text.WriteString(withheldCredential)
+		} else if err := headers.Write(&text); err != nil {
 			return nil, "malformed_multipart"
 		}
 		data, err := io.ReadAll(part)
@@ -150,6 +175,11 @@ func (e *bodyEvidence) multipart(body []byte, boundary string, depth int) ([]byt
 			return nil, "malformed_multipart"
 		}
 		content, problem := e.extract(data, headers, depth)
+		name := part.FormName()
+		if credentialField(name) ||
+			secret.Assignment(name, string(data[:min(len(data), maxTokenSize)])) {
+			content = e.credential(string(data))
+		}
 		if problem != "" {
 			return nil, problem
 		}
@@ -212,18 +242,17 @@ func (e *bodyEvidence) inlineImage(token []byte, depth int) ([]byte, string) {
 	return e.image(data)
 }
 
-// Replace only the image strings. Retain the order, duplicate keys and exact
-// numeric values of the JSON without building a second, unbounded object tree.
-func (e *bodyEvidence) jsonImages(body []byte, depth int) ([]byte, string) {
-	if !bytes.Contains(body, []byte("iVBOR")) && !bytes.Contains(body, []byte("/9j")) &&
-		!bytes.Contains(body, []byte("_9j")) && !bytes.Contains(body, []byte("UklGR")) &&
-		!bytes.Contains(body, []byte("data:image")) && !bytes.Contains(body, []byte(`\u`)) {
-		return body, ""
+// Keep duplicate keys, numeric precision and order. Only replace sensitive
+// strings and image payloads, before selecting any text samples.
+func (e *bodyEvidence) jsonEvidence(body []byte, depth int) ([]byte, string) {
+	if !json.Valid(body) {
+		return nil, "malformed_json"
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var out bytes.Buffer
 	var last int64
+	var key string
 	for {
 		before := dec.InputOffset()
 		token, err := dec.Token()
@@ -233,13 +262,31 @@ func (e *bodyEvidence) jsonImages(body []byte, depth int) ([]byte, string) {
 		if err != nil {
 			return nil, "malformed_json"
 		}
+		name := key
+		key = ""
 		value, ok := token.(string)
-		if !ok || len(value) < 12 {
+		if !ok {
+			if credentialField(name) && token != nil {
+				e.input.localCredential = true
+				return []byte(withheldCredential), ""
+			}
 			continue
 		}
-		replacement, problem := e.inlineImage([]byte(value), depth)
-		if problem != "" {
-			return nil, problem
+		e.checkMarkers([]byte(value))
+		var replacement []byte
+		if jsonKey(body, dec.InputOffset()) {
+			key = value
+		} else if value != "" && (credentialField(name) || secret.Assignment(name, value)) {
+			replacement = e.credential(value)
+		} else if len(value) >= 12 {
+			var problem string
+			replacement, problem = e.inlineImage([]byte(value), depth)
+			if problem != "" {
+				return nil, problem
+			}
+		}
+		if replacement == nil && e.guard.sensitive([]byte(value)) {
+			replacement = e.credential(value)
 		}
 		if replacement != nil {
 			end := dec.InputOffset()
@@ -274,6 +321,12 @@ func (e *bodyEvidence) sample(text []byte) string {
 		}
 		for end < len(text) && !utf8.RuneStart(text[end]) {
 			end--
+		}
+		// Never expose a credential prefix just because a sample cuts through it.
+		window := text[max(0, start-maxTokenSize):min(len(text), end+maxTokenSize)]
+		if secret.Contains(window) {
+			e.input.localCredential = true
+			return withheldCredential
 		}
 		out.Write(text[start:end])
 	}

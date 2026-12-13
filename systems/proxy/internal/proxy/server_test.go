@@ -702,5 +702,9 @@ func startTestProxy(ctx context.Context, t *testing.T, cfg Config) (*Server, err
 	if cfg.StateDir == "" {
 		cfg.StateDir = t.TempDir()
 	}
-	return Start(ctx, cfg)
+	var roots *x509.CertPool
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok && tr.TLSClientConfig != nil {
+		roots = tr.TLSClientConfig.RootCAs
+	}
+	return start(ctx, cfg, roots)
 }

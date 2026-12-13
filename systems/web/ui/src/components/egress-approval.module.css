@@ -248,6 +248,12 @@
   border-radius: var(--radius-md);
 }
 
+.waiting {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 .warning {
   margin-block: var(--space-2);
   font-size: var(--font-sm);

@@ -13,10 +13,16 @@ import (
 
 func TestManagerIncludesProxyRefusalsInFinishedSession(t *testing.T) {
 	traceUsed := make(chan string, 1)
+	var registered string
+	revoked := make(chan struct{})
 	manager, err := NewManager(ManagerConfig{
 		DefaultWorkingDir: t.TempDir(),
 		DefaultEnv:        []string{"HTTPS_PROXY=http://proxy:18080"},
 		Executor:          ShellExecutor{},
+		OpenTokenSession: func(_ context.Context, trace string) (func(), error) {
+			registered = trace
+			return func() { close(revoked) }, nil
+		},
 		TakeProxyRefusals: func(_ context.Context, trace string) ([]*proxypb.Refusal, error) {
 			traceUsed <- trace
 			return []*proxypb.Refusal{{
@@ -52,6 +58,14 @@ func TestManagerIncludesProxyRefusalsInFinishedSession(t *testing.T) {
 	}
 	select {
 	case trace := <-traceUsed:
+		if registered != trace {
+			t.Fatal("token session and HTTP trace differ")
+		}
+		select {
+		case <-revoked:
+		default:
+			t.Fatal("command exit retained temporary credentials")
+		}
 		if !proxytrace.ValidToken(trace) {
 			t.Fatal("retrieved trace is invalid")
 		}

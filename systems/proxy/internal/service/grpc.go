@@ -22,6 +22,8 @@ type RuntimeInfo struct {
 	EnvValues            map[string]string
 	PolicyRevision       string
 	TakeRefusals         func(string) []*proxypb.Refusal
+	OpenTokenSession     func(string) func()
+	Shutdown             <-chan struct{}
 }
 
 // GRPCServer implements the proxy admin API.
@@ -69,8 +71,35 @@ func (s *GRPCServer) GetRuntimeInfo(
 			{Name: "env_placeholders", Enabled: true},
 			{Name: "persistent_ca", Enabled: true},
 			{Name: proxytrace.Capability, Enabled: s.info.TakeRefusals != nil},
+			{Name: proxytrace.TokenSessions, Enabled: s.info.OpenTokenSession != nil},
 		},
 	}, nil
+}
+
+// OpenTokenSession binds the token cache to the lifetime of an exec admin stream.
+func (s *GRPCServer) OpenTokenSession(
+	req *proxypb.OpenTokenSessionRequest,
+	stream grpc.ServerStreamingServer[proxypb.OpenTokenSessionResponse],
+) error {
+	if !proxytrace.ValidToken(req.GetTraceToken()) {
+		return status.Error(codes.InvalidArgument, "invalid trace token")
+	}
+	if s.info.OpenTokenSession == nil {
+		return status.Error(codes.FailedPrecondition, "response tokens disabled")
+	}
+	closeSession := s.info.OpenTokenSession(req.GetTraceToken())
+	if closeSession == nil {
+		return status.Error(codes.ResourceExhausted, "token session unavailable")
+	}
+	defer closeSession()
+	if err := stream.Send(&proxypb.OpenTokenSessionResponse{}); err != nil {
+		return err
+	}
+	select {
+	case <-stream.Context().Done():
+	case <-s.info.Shutdown:
+	}
+	return nil
 }
 
 // TakeRefusals returns proxy diagnostics associated with one command.

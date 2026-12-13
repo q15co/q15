@@ -70,6 +70,13 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 	}
 
 	var takeRefusals func(string) []*proxypb.Refusal
+	var openTokenSession func(string) func()
+	for _, rule := range runtime.Rules {
+		if len(rule.ResponseTokens) > 0 {
+			openTokenSession = dataPlane.OpenTokenSession
+			break
+		}
+	}
 	if len(runtime.Egress.Deny) > 0 || runtime.Egress.Decision != nil {
 		takeRefusals = dataPlane.TakeRefusals
 	}
@@ -82,6 +89,8 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 		EnvValues:            runtime.EnvValues,
 		PolicyRevision:       runtime.PolicyRevision,
 		TakeRefusals:         takeRefusals,
+		OpenTokenSession:     openTokenSession,
+		Shutdown:             ctx.Done(),
 	})
 	if err != nil {
 		shutdownCtx, cancel := context.WithCancel(context.Background())
@@ -161,6 +170,7 @@ func toProxyRules(rules []config.ProxyRule) []proxy.Rule {
 			Name:               rule.Name,
 			MatchHosts:         append([]string(nil), rule.MatchHosts...),
 			MatchPathPrefixes:  append([]string(nil), rule.MatchPathPrefixes...),
+			ResponseTokens:     rule.ResponseTokens,
 			SetHeader:          cloneStringMap(rule.SetHeader),
 			SetBasicAuth:       cloneBasicAuth(rule.SetBasicAuth),
 			ReplacePlaceholder: clonePlaceholderReplacements(rule.ReplacePlaceholder),
