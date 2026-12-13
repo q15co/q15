@@ -27,9 +27,8 @@ var (
 	curlUser = regexp.MustCompile(
 		`(?:^|\s)(?:-u|--user)[ =]+["']?(?:[^:\s'"]*["']?:["']?[^\s'"/$<\[]{7,}|[^:\s'"$<]{8,}:["'\s])`,
 	)
-	webhook = regexp.MustCompile(
-		`(?:hooks\.slack\.com/\w+/|/webhooks?\w*/)[a-zA-Z0-9_@./-]{28,}`,
-	)
+	webhook   = regexp.MustCompile(`/webhooks?\w*/[a-zA-Z0-9_@./-]{28,}`)
+	slackPath = regexp.MustCompile(`^\w+/[a-zA-Z0-9_@./-]{28,}`)
 	pairedKey = regexp.MustCompile(
 		`\b(?:[0-9]{7,16}:[\w-]{30,}|[0-9]{12,18}\|[\w-]{20,}|[a-f0-9]{8}:[a-f0-9]{8})\b`,
 	)
@@ -53,7 +52,7 @@ func Contains(text []byte) bool {
 	if bytes.Contains(text, []byte("curl")) && curlUser.Match(text) {
 		return true
 	}
-	if bytes.Contains(text, []byte("hook")) && webhook.Match(text) {
+	if bytes.Contains(text, []byte("hook")) && (webhook.Match(text) || containsSlackWebhook(text)) {
 		return true
 	}
 	var run, longest int
@@ -81,6 +80,20 @@ func Contains(text []byte) bool {
 	}
 	return hasAssignment(text, assignment) || hasAssignment(text, serviceSetting) ||
 		bytes.ContainsAny(text, ":|") && pairedKey.Match(text)
+}
+
+// Scan pasted text for an entire host followed by a credential-bearing path.
+func containsSlackWebhook(text []byte) bool {
+	for {
+		before, path, found := bytes.Cut(text, []byte("hooks.slack.com/"))
+		if !found {
+			return false
+		}
+		if (len(before) == 0 || !tokenByte(before[len(before)-1])) && slackPath.Match(path) {
+			return true
+		}
+		text = path
+	}
 }
 
 func tokenByte(b byte) bool {
