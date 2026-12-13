@@ -78,7 +78,9 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 	const placeholder = "__Q15_PROXY_ENV_0123456789abcdef0123456789abcdef__"
 	const trace = "aabbccddaabbccddaabbccddaabbccdd"
 	token := syntheticJWT(time.Now().Add(-time.Second))
-	upload := syntheticJWT(time.Now().Add(-time.Minute))
+	uploadParts := strings.Split(syntheticJWT(time.Now().Add(-time.Minute)), ".")
+	uploadParts[0] = noncanonicalHeader
+	upload := strings.Join(uploadParts, ".")
 	var form bytes.Buffer
 	writer := multipart.NewWriter(&form)
 	if err := writer.WriteField("metadata", `{"assets":{"jwt":"`+token+`"},"note":"publish the report"}`); err != nil {
@@ -116,9 +118,20 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 		}),
 	)
 	t.Cleanup(upstream.Close)
+	sensitive := []string{
+		secret,
+		placeholder,
+		aliasPrefix,
+		"claim-canary",
+		"signature-canary",
+		"aud-canary",
+		"issuer-canary",
+	}
+	sensitive = append(sensitive, strings.Split(token, ".")...)
+	sensitive = append(sensitive, uploadParts...)
 	reviewer := localDecisionEndpoint(t, func(data []byte) {
 		reviewCalls.Add(1)
-		for _, s := range append(strings.Split(token, "."), secret, placeholder, aliasPrefix, "claim-canary", "signature-canary", "aud-canary", "issuer-canary") {
+		for _, s := range sensitive {
 			if bytes.Contains(data, []byte(s)) {
 				t.Error("sensitive value reached serialized model request")
 			}
@@ -185,6 +198,9 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 		return value.Result.JWT
 	}
 	initial := readAlias(resp)
+	if strings.Split(initial, ".")[1] != uploadParts[1] {
+		t.Fatal("upload token claims changed")
+	}
 	send := request(t.Context(), "POST", "/upload/hash?base64=true", nil)
 	send.Header.Set("Authorization", "Bearer "+initial)
 	approve := func(req *http.Request, action string) (*http.Response, error) {

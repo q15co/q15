@@ -150,6 +150,27 @@ func (s *tokenSession) issue(binding tokenBinding, value string) (string, tokenR
 	return alias, ""
 }
 
+func parseResponseJWT(value string, claims jwt.MapClaims) (*jwt.Token, []string, error) {
+	parser := jwt.NewParser(jwt.WithStrictDecoding())
+	parsed, parts, err := parser.ParseUnverified(value, claims)
+	if err == nil || len(parts) != 3 {
+		return parsed, parts, err
+	}
+
+	// Some issuers leave unused bits set in the final header character.
+	// Canonicalize only the parser's copy. The vault must replay the signed bytes.
+	header, decodeErr := base64.RawURLEncoding.DecodeString(parts[0])
+	if decodeErr != nil {
+		return parsed, parts, err
+	}
+	canonical := base64.RawURLEncoding.EncodeToString(header)
+	if canonical == parts[0] {
+		return parsed, parts, err
+	}
+	parts[0] = canonical
+	return parser.ParseUnverified(strings.Join(parts, "."), claims)
+}
+
 // The HTTPS exchange establishes provenance. Claims never grant permissions.
 func tokenAlias(value string, now time.Time) (string, time.Time, tokenRejection) {
 	if len(value) > maxTokenSize {
@@ -159,7 +180,7 @@ func tokenAlias(value string, now time.Time) (string, time.Time, tokenRejection)
 		return "", time.Time{}, "jwt_line_break"
 	}
 	claims := jwt.MapClaims{}
-	parsed, parts, err := jwt.NewParser(jwt.WithStrictDecoding()).ParseUnverified(value, claims)
+	parsed, parts, err := parseResponseJWT(value, claims)
 	switch {
 	case errors.Is(err, jwt.ErrTokenUnverifiable):
 		return "", time.Time{}, "jwt_unsupported_algorithm"

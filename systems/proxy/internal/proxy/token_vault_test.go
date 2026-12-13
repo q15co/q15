@@ -135,6 +135,27 @@ func TestTokenSessionRevocation(t *testing.T) {
 	}
 }
 
+// {"alg":"HS256" } ends in fQ when encoded canonically. fR sets an unused bit.
+const noncanonicalHeader = "eyJhbGciOiJIUzI1NiIgfR"
+
+func TestResponseHeaderPadBits(t *testing.T) {
+	_, tail, _ := strings.Cut(syntheticJWT(time.Now()), ".")
+	// Cover four and two unused bits. The second header canonically ends in IH0.
+	for _, header := range []string{noncanonicalHeader, "eyJhbGciOiJIUzI1NiIgIH1"} {
+		value := header + "." + tail
+		if _, err := base64.RawURLEncoding.Strict().DecodeString(header); err == nil {
+			t.Fatal("expected a noncanonical header fixture")
+		}
+		alias, _, problem := tokenAlias(value, time.Now())
+		if problem != "" {
+			t.Fatalf("rejected header with unused bits set: %s", problem)
+		}
+		if _, _, err := jwt.NewParser(jwt.WithStrictDecoding()).ParseUnverified(alias, jwt.MapClaims{}); err != nil {
+			t.Fatal("alias must be canonical")
+		}
+	}
+}
+
 func TestProtectedResponseFailsClosed(t *testing.T) {
 	log := captureScanLog(t)
 	var s Server
@@ -159,6 +180,8 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 	header, payload, signature := parts[0], parts[1], parts[2]
 	badJSON := base64.RawURLEncoding.EncodeToString([]byte(`{"private":`))
 	withSignature := func(sig string) string { return withToken(header + "." + payload + "." + sig) }
+	withHeader := func(h string) string { return withToken(h + "." + payload + "." + signature) }
+	_, expired, _ := strings.Cut(syntheticJWT(time.Now().Add(-2*time.Hour)), ".")
 	const withheld = "q15-proxy withheld the upstream token response. The request was sent.\n"
 	for _, tc := range []struct {
 		name, body string
@@ -175,7 +198,13 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 		{"extra segment", withToken(token + ".extra"), 200, -1, "", "jwt_extra_segments"},
 		{"five segments", withToken(token + ".more.parts"), 200, -1, "", "jwt_five_segments"},
 		{"line break", withToken(token + `\n`), 200, -1, "", "jwt_line_break"},
-		{"bad header", withToken(badJSON + "." + payload + "." + signature), 200, -1, "", "jwt_header_json"},
+		{"bad header", withHeader(badJSON), 200, -1, "", "jwt_header_json"},
+		{"padded header", withHeader(header + "="), 200, -1, "", "jwt_header_padding"},
+		{"invalid header after normalization", withHeader("eyJhbGciOiJIUzI1NiIgIR"), 200, -1, "", "jwt_header_json"},
+		{"unsigned after normalization", withHeader("eyJhbGciOiJub25lIn1"), 200, -1, "", "jwt_unsigned"},
+		{"expired after normalization", withToken(noncanonicalHeader + "." + expired), 200, -1, "", "jwt_expired"},
+		{"payload pad bits", withToken(noncanonicalHeader + ".e31." + signature), 200, -1, "", "jwt_payload_nonzero_pad_bits"},
+		{"signature pad bits", withToken(noncanonicalHeader + "." + payload + ".AB"), 200, -1, "", "jwt_signature_nonzero_pad_bits"},
 		{"bad payload", withToken(header + "." + badJSON + "." + signature), 200, -1, "", "jwt_payload_json"},
 		{"bad encoding", withToken(header + ".!." + signature), 200, -1, "", "jwt_payload_encoding"},
 		{"padded signature", withSignature(signature + "=="), 200, -1, "", "jwt_signature_padding"},
