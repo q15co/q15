@@ -39,19 +39,19 @@ type tokenScanner struct {
 
 // Decode keys and strings, but keep wire offsets so that only the matching
 // string is replaced. Ambiguous keys cannot describe an authorization scope.
-func jsonTokenSlots(data []byte) ([]tokenSlot, bool) {
+func jsonTokenSlots(data []byte) ([]tokenSlot, tokenRejection) {
 	if !utf8.Valid(data) || !json.Valid(data) {
-		return nil, false
+		return nil, "invalid_json"
 	}
 	if !bytes.ContainsAny(data, ".\\") {
-		return nil, true
+		return nil, ""
 	}
 	scan := tokenScanner{data: data, dec: json.NewDecoder(bytes.NewReader(data))}
 	scan.dec.UseNumber()
 	if !scan.walk("", 0) {
-		return nil, false
+		return nil, "unsafe_token_shape"
 	}
-	return scan.slots, true
+	return scan.slots, ""
 }
 
 func (s *tokenScanner) walk(path string, depth int) bool {
@@ -113,8 +113,8 @@ func (s *tokenScanner) walk(path string, depth int) bool {
 }
 
 func aliasSlot(data []byte) (tokenSlot, bool) {
-	slots, ok := jsonTokenSlots(data)
-	if ok {
+	slots, problem := jsonTokenSlots(data)
+	if problem == "" {
 		for _, slot := range slots {
 			if strings.HasPrefix(slot.value, aliasPrefix) &&
 				string(data[slot.start+1:slot.end-1]) == slot.value {

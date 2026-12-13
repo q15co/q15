@@ -52,8 +52,8 @@ func TestTokenSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		alias, ok := session.issue(binding, token)
-		if !ok {
+		alias, problem := session.issue(binding, token)
+		if problem != "" {
 			t.Fatal("failed to issue token")
 		}
 		parsed, parts, err := jwt.NewParser().ParseUnverified(alias, jwt.MapClaims{})
@@ -62,8 +62,8 @@ func TestTokenSession(t *testing.T) {
 			parts[2] == strings.Split(token, ".")[2] {
 			t.Fatal("original payload was changed or original signature exposed")
 		}
-		second, ok := session.issue(binding, token)
-		if !ok || second == alias {
+		second, problem := session.issue(binding, token)
+		if problem != "" || second == alias {
 			t.Fatal("identical claims must receive distinct aliases")
 		}
 		if _, ok := session.lookup(alias + "x"); ok {
@@ -79,7 +79,7 @@ func TestTokenSession(t *testing.T) {
 		if _, ok := session.lookup(alias); ok || s.tokens.count != 0 {
 			t.Fatal("expired token retained")
 		}
-		if _, ok := session.issue(binding, syntheticJWT(time.Now().Add(-time.Hour+time.Second))); !ok {
+		if _, problem := session.issue(binding, syntheticJWT(time.Now().Add(-time.Hour+time.Second))); problem != "" {
 			t.Fatal("short-lived token rejected")
 		}
 		time.Sleep(time.Second)
@@ -97,33 +97,33 @@ func TestTokenSessionRevocation(t *testing.T) {
 	binding := tokenBinding{}
 	token := syntheticJWT(time.Now())
 	for _, value := range []string{"", token + ".extra", token + "\n", strings.Repeat("x", maxTokenSize+1), syntheticJWT(time.Now().Add(-2 * time.Hour)), syntheticJWT(time.Now().Add(time.Minute)), "x.y.z"} {
-		if _, ok := session.issue(binding, value); ok {
+		if _, problem := session.issue(binding, value); problem == "" {
 			t.Fatal("malformed or invalid JWT accepted")
 		}
 	}
 	for _, raw := range []string{`{"alg":"none"}`, `{"alg":"unknown"}`} {
 		_, tail, _ := strings.Cut(token, ".")
-		if _, ok := session.issue(binding, base64.RawURLEncoding.EncodeToString([]byte(raw))+"."+tail); ok {
+		if _, problem := session.issue(binding, base64.RawURLEncoding.EncodeToString([]byte(raw))+"."+tail); problem == "" {
 			t.Fatal("unsupported algorithm accepted")
 		}
 	}
 	var alias string
 	for range tokenLimit {
-		var ok bool
-		alias, ok = session.issue(binding, token)
-		if !ok {
+		var problem tokenRejection
+		alias, problem = session.issue(binding, token)
+		if problem != "" {
 			t.Fatal("premature exhaustion")
 		}
 	}
-	if _, ok := session.issue(binding, token); ok {
-		t.Fatal("overfilled vault")
+	if _, problem := session.issue(binding, token); problem != "vault_full" {
+		t.Fatalf("full vault rejection = %q", problem)
 	}
 	revoke()
 	if _, ok := session.lookup(alias); ok || s.tokens.count != 0 {
 		t.Fatal("revocation failed")
 	}
-	if _, ok := session.issue(binding, token); ok {
-		t.Fatal("late response recreated a closed command")
+	if _, problem := session.issue(binding, token); problem != "session_closed" {
+		t.Fatalf("closed session rejection = %q", problem)
 	}
 	reopened := newTestSession(t, &s)
 	if _, ok := reopened.lookup(alias); ok {
@@ -136,6 +136,7 @@ func TestTokenSessionRevocation(t *testing.T) {
 }
 
 func TestProtectedResponseFailsClosed(t *testing.T) {
+	log := captureScanLog(t)
 	var s Server
 	x := &tokenExchange{
 		session: newTestSession(t, &s),
@@ -145,24 +146,36 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 	}
 	token := syntheticJWT(time.Now())
 	data := `{"result":{"jwt":"` + token + `"}}`
-	req := httptest.NewRequest("GET", "https://files.test/session", nil)
+	req := httptest.NewRequest("GET", "https://files.test/session?private=canary", nil)
+	req.Header.Set("Authorization", "Bearer private-canary")
+	later, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"nbf": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte("synthetic signing key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withToken := func(value string) string { return strings.Replace(data, token, value, 1) }
 	for _, tc := range []struct {
 		name, body string
 		status     int
 		length     int64
 		header     string
+		reason     string
 	}{
-		{"truncated", data, 200, int64(len(data) + 1), ""},
-		{"declared oversized", data, 200, tokenResponseLimit + 1, ""},
-		{"unknown length oversized", data + strings.Repeat(" ", tokenResponseLimit), 200, -1, ""},
-		{"malformed", data + "{", 200, -1, ""},
-		{"malformed token", strings.Replace(data, token, token+".extra", 1), 200, -1, ""},
-		{"partial", data, 206, -1, ""},
-		{"error", data, 403, -1, ""},
-		{"header", data, 200, -1, token},
-		{"duplicate", `{"result":{"jwt":"` + token + `","j\u0077t":null}}`, 200, -1, ""},
-		{"duplicate parent", `{"result":{},"result":{"jwt":"` + token + `"}}`, 200, -1, ""},
-		{"embedded token", `{"extra":"see ` + strings.ReplaceAll(token, ".", `\u002e`) + `"}`, 200, -1, ""},
+		{"truncated", data, 200, int64(len(data) + 1), "", "length_mismatch"},
+		{"declared oversized", data, 200, tokenResponseLimit + 1, "", "response_too_large"},
+		{"unknown length oversized", data + strings.Repeat(" ", tokenResponseLimit), 200, -1, "", "response_too_large"},
+		{"malformed", data + "{", 200, -1, "", "invalid_json"},
+		{"malformed token", strings.Replace(data, token, token+".extra", 1), 200, -1, "", "jwt_malformed"},
+		{"expired", withToken(syntheticJWT(time.Now().Add(-2 * time.Hour))), 200, -1, "", "jwt_expired"},
+		{"issued in future", withToken(syntheticJWT(time.Now().Add(time.Hour))), 200, -1, "", "jwt_issued_in_future"},
+		{"not valid yet", withToken(later), 200, -1, "", "jwt_not_yet_valid"},
+		{"partial", data, 206, -1, "", "partial_response"},
+		{"error", data, 403, -1, "", "upstream_error"},
+		{"header", data, 200, -1, token, "token_in_header"},
+		{"duplicate", `{"result":{"jwt":"` + token + `","j\u0077t":null}}`, 200, -1, "", "unsafe_token_shape"},
+		{"duplicate parent", `{"result":{},"result":{"jwt":"` + token + `"}}`, 200, -1, "", "unsafe_token_shape"},
+		{"embedded token", `{"extra":"see ` + strings.ReplaceAll(token, ".", `\u002e`) + `"}`, 200, -1, "", "jwt_malformed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := &http.Response{
@@ -175,9 +188,22 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 			got := x.rewriteResponse(req, resp)
 			defer got.Body.Close()
 			body, err := io.ReadAll(got.Body)
-			if err != nil || got.StatusCode != 502 || bytes.Contains(body, []byte(token)) ||
+			if err != nil || got.StatusCode != 502 ||
+				string(
+					body,
+				) != "q15-proxy withheld the upstream token response. The request was sent.\n" ||
 				got.Header.Get("X-Note") != "" {
 				t.Fatal("unsafe response released")
+			}
+			var event map[string]any
+			if err := json.Unmarshal([]byte(log.take()), &event); err != nil {
+				t.Fatal("expected exactly one diagnostic")
+			}
+			if len(event) != 6 || event["time"] == nil || event["level"] != "WARN" ||
+				event["msg"] != "proxy withheld upstream token response" ||
+				event["reason"] != tc.reason || event["method"] != "GET" ||
+				event["upstream_status"] != float64(tc.status) {
+				t.Fatalf("expected only safe diagnostic fields with reason %q", tc.reason)
 			}
 		})
 	}
@@ -214,8 +240,8 @@ func TestScopedJSONTokenUse(t *testing.T) {
 	}
 	start.binding.source.Field = "ticket"
 	raw := syntheticJWT(time.Now())
-	alias, ok := session.issue(start.binding, raw)
-	if !ok {
+	alias, problem := session.issue(start.binding, raw)
+	if problem != "" {
 		t.Fatal("issue failed")
 	}
 	body := []byte(`{ "record": {"ticket": "` + alias + `"}, "size":9007199254740993 }`)
