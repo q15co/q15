@@ -155,6 +155,11 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	withToken := func(value string) string { return strings.Replace(data, token, value, 1) }
+	parts := strings.Split(token, ".")
+	header, payload, signature := parts[0], parts[1], parts[2]
+	badJSON := base64.RawURLEncoding.EncodeToString([]byte(`{"private":`))
+	withSignature := func(sig string) string { return withToken(header + "." + payload + "." + sig) }
+	const withheld = "q15-proxy withheld the upstream token response. The request was sent.\n"
 	for _, tc := range []struct {
 		name, body string
 		status     int
@@ -166,7 +171,16 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 		{"declared oversized", data, 200, tokenResponseLimit + 1, "", "response_too_large"},
 		{"unknown length oversized", data + strings.Repeat(" ", tokenResponseLimit), 200, -1, "", "response_too_large"},
 		{"malformed", data + "{", 200, -1, "", "invalid_json"},
-		{"malformed token", strings.Replace(data, token, token+".extra", 1), 200, -1, "", "jwt_malformed"},
+		{"missing signature", withToken(header + "." + payload), 200, -1, "", "jwt_missing_segments"},
+		{"extra segment", withToken(token + ".extra"), 200, -1, "", "jwt_extra_segments"},
+		{"five segments", withToken(token + ".more.parts"), 200, -1, "", "jwt_five_segments"},
+		{"line break", withToken(token + `\n`), 200, -1, "", "jwt_line_break"},
+		{"bad header", withToken(badJSON + "." + payload + "." + signature), 200, -1, "", "jwt_header_json"},
+		{"bad payload", withToken(header + "." + badJSON + "." + signature), 200, -1, "", "jwt_payload_json"},
+		{"bad encoding", withToken(header + ".!." + signature), 200, -1, "", "jwt_payload_encoding"},
+		{"padded signature", withSignature(signature + "=="), 200, -1, "", "jwt_signature_padding"},
+		{"standard base64", withSignature("+/8"), 200, -1, "", "jwt_signature_non_url_alphabet"},
+		{"nonzero pad bits", withSignature("AB"), 200, -1, "", "jwt_signature_nonzero_pad_bits"},
 		{"expired", withToken(syntheticJWT(time.Now().Add(-2 * time.Hour))), 200, -1, "", "jwt_expired"},
 		{"issued in future", withToken(syntheticJWT(time.Now().Add(time.Hour))), 200, -1, "", "jwt_issued_in_future"},
 		{"not valid yet", withToken(later), 200, -1, "", "jwt_not_yet_valid"},
@@ -175,7 +189,7 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 		{"header", data, 200, -1, token, "token_in_header"},
 		{"duplicate", `{"result":{"jwt":"` + token + `","j\u0077t":null}}`, 200, -1, "", "unsafe_token_shape"},
 		{"duplicate parent", `{"result":{},"result":{"jwt":"` + token + `"}}`, 200, -1, "", "unsafe_token_shape"},
-		{"embedded token", `{"extra":"see ` + strings.ReplaceAll(token, ".", `\u002e`) + `"}`, 200, -1, "", "jwt_malformed"},
+		{"embedded token", `{"extra":"see ` + strings.ReplaceAll(token, ".", `\u002e`) + `"}`, 200, -1, "", "jwt_header_whitespace"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := &http.Response{
@@ -188,10 +202,7 @@ func TestProtectedResponseFailsClosed(t *testing.T) {
 			got := x.rewriteResponse(req, resp)
 			defer got.Body.Close()
 			body, err := io.ReadAll(got.Body)
-			if err != nil || got.StatusCode != 502 ||
-				string(
-					body,
-				) != "q15-proxy withheld the upstream token response. The request was sent.\n" ||
+			if err != nil || got.StatusCode != 502 || string(body) != withheld ||
 				got.Header.Get("X-Note") != "" {
 				t.Fatal("unsafe response released")
 			}

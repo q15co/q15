@@ -156,7 +156,7 @@ func tokenAlias(value string, now time.Time) (string, time.Time, tokenRejection)
 		return "", time.Time{}, "jwt_too_large"
 	}
 	if strings.ContainsAny(value, "\r\n") {
-		return "", time.Time{}, "jwt_malformed"
+		return "", time.Time{}, "jwt_line_break"
 	}
 	claims := jwt.MapClaims{}
 	parsed, parts, err := jwt.NewParser(jwt.WithStrictDecoding()).ParseUnverified(value, claims)
@@ -164,7 +164,7 @@ func tokenAlias(value string, now time.Time) (string, time.Time, tokenRejection)
 	case errors.Is(err, jwt.ErrTokenUnverifiable):
 		return "", time.Time{}, "jwt_unsupported_algorithm"
 	case err != nil:
-		return "", time.Time{}, "jwt_malformed"
+		return "", time.Time{}, malformedJWT(value, parsed, parts, err)
 	case parsed.Method == jwt.SigningMethodNone || len(parsed.Signature) == 0:
 		return "", time.Time{}, "jwt_unsigned"
 	}
@@ -206,4 +206,42 @@ func tokenAlias(value string, now time.Time) (string, time.Time, tokenRejection)
 		return "", time.Time{}, "alias_too_large"
 	}
 	return alias, until, ""
+}
+
+func malformedJWT(value string, parsed *jwt.Token, parts []string, err error) tokenRejection {
+	if parsed == nil || len(parts) != 3 {
+		switch strings.Count(value, ".") {
+		case 0, 1:
+			return "jwt_missing_segments"
+		case 4:
+			return "jwt_five_segments"
+		default:
+			return "jwt_extra_segments"
+		}
+	}
+
+	// ParseUnverified sets Claims after decoding the header and Method after
+	// decoding the claims. Never log the parser error or any part of the token.
+	stage, segment := tokenRejection("jwt_header"), parts[0]
+	switch {
+	case parsed.Method != nil:
+		stage, segment = "jwt_signature", parts[2]
+	case parsed.Claims != nil:
+		stage, segment = "jwt_payload", parts[1]
+	}
+	if _, ok := errors.AsType[base64.CorruptInputError](err); !ok {
+		return stage + "_json"
+	}
+	switch {
+	case strings.ContainsAny(segment, " \t"):
+		return stage + "_whitespace"
+	case strings.HasSuffix(segment, "="):
+		return stage + "_padding"
+	case strings.ContainsAny(segment, "+/"):
+		return stage + "_non_url_alphabet"
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(segment); err == nil {
+		return stage + "_nonzero_pad_bits"
+	}
+	return stage + "_encoding"
 }
