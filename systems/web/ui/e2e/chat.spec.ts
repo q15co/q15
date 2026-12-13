@@ -363,6 +363,7 @@ test("sidebar approvals replace chat and preserve the draft on mobile", async ({
 test("installation only appears for an event with an available prompt", async ({ page }) => {
   await backend(page);
   await page.goto("/");
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
   const install = page.getByRole("button", { name: "Install", exact: true });
   await page.evaluate(() => window.dispatchEvent(new Event("beforeinstallprompt")));
   await expect(install).toHaveCount(0);
