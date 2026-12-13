@@ -462,9 +462,9 @@ The proxy checks for recognizable token formats and credential assignments local
 the field name and the shape of the value together to distinguish potential credentials from
 ordinary identifiers. The checks require no external scanner, downloads or rule files.
 
-For APIs that return temporary JWTs, configure [response tokens](#temporary-response-tokens) on the
-credential rule. Other responses retain the normal reflection checks. A raw JWT in a later request
-goes through the local credential check even if the proxy previously saw that value.
+In enforce mode, the proxy automatically protects
+[temporary response tokens](#temporary-response-tokens) from supported APIs. A raw JWT in a later
+request still goes through the local credential check.
 
 The proxy decodes declared encodings, recognizable whole-body Base64 and gzip wrappers, and up to
 128 multipart parts within the three-layer limit. Configured marker checks cover the full body
@@ -558,14 +558,17 @@ independent replay. If delivery cannot be confirmed after approval, check the de
 retrying.
 
 The proxy retains up to 64 pending requests with a combined 64 MiB budget for request data and
-previews. A hold that cannot fit stays blocked without an approval action. Only local credential
-holds and model holds associated with an exec trace are eligible. Deterministic denies, scan
-failures and provider failures have no approval action. The approval channel uses the authenticated,
-sealed browser connection and a Unix socket shared by the agent and proxy.
+previews. A hold that cannot fit stays blocked without an approval action. Only new credential uses,
+local credential holds and model holds associated with an exec trace are eligible. Deterministic
+denies, scan failures and provider failures have no approval action. The approval channel uses the
+authenticated, sealed browser connection and a Unix socket shared by the agent and proxy.
 
-Use `exec_read` on the original session to follow the command. Proxy receipts are separate from
-shell stdout and stderr and contain no response body. The proxy retains the latest 256 outcomes in
-memory.
+When the proxy queues or resolves a hold, `exec` and `exec_read` can return early. The agent sees
+the destination, approval state and upstream HTTP status when available. These notices stay separate
+from command output and omit approval IDs, request contents and response bodies. Use `exec_read` on
+the same session with the last event cursor and `wait_seconds` to wait for another change or command
+exit. A receipt describes one request. The command can still be running. The proxy retains the
+latest 256 outcomes in memory.
 
 The opt-in `TestOllamaEgressEvaluation` runs the production reviewer against labeled synthetic
 requests. It reports missed disclosures and other missed holds, false holds, latency, and token
@@ -615,60 +618,51 @@ Proxy secret aliases resolve from either the uppercased alias env var or its `_F
 
 ### Temporary response tokens
 
-A credential rule can opt into `response_tokens` for a multi-step API. For instance, a file service
-might issue a JWT during initialization, use it for an upload and return a second JWT for
-publishing. The [Workers asset example](examples/workers-response-tokens.yaml) shows how to
-configure both upload modes and the no-change path used by Wrangler and the Cloudflare CLI. Merge
-the entries into the existing managed header rule for the API, preserving other operations the
-client needs. Avoid overlapping mutation rules. Restart the proxy and exec together to pick up the
-capability.
+In enforce mode, a command that authenticates using a managed HTTPS header can receive a JWT from
+the API. The proxy keeps the original in memory and signs a substitute with a fresh local key. The
+client can read **all original claims**, including any private values in them. Clients that verify
+the issuer signature or rely on the exact token bytes are incompatible. The proxy relies on verified
+HTTPS for provenance and checks the JWT time claims without verifying the issuer signature.
 
-```yaml
-response_tokens:
-  - method: POST
-    path: /v1/session
-    field: result.ticket
-    claims: [parallel, concurrency]
-    use:
-      - method: POST
-        path: /v1/upload/*
-        bearer: true
-  - method: POST
-    path: /v1/upload/*
-    field: result.ticket
-    use:
-      - method: PUT
-        path: /v1/publish
-        field: upload.ticket
-        part: metadata
-```
+Keep the existing `proxy.env` and `proxy.rules` mappings for the underlying credentials. Upgrade
+exec, proxy, agent and web together. New token uses require no host policy edits or restarts.
 
-- The parent rule selects the hosts and path prefixes and supplies the managed header credential.
-  Use header-only mappings. The rule requires HTTPS on one port (443 by default, or set `port` on
-  each entry). A tunnel cannot intercept these responses. Only the specified methods and paths issue
-  tokens. Each `*` matches one nonempty segment of URL-safe letters, digits or `._~-`. Wildcards
-  match independently. Pin accounts and resources with literals. Query parameters still undergo
-  normal review and do not select a token route.
-- The proxy buffers the complete verified JSON response before releasing it. The selected `field` is
-  a dot-separated path through JSON objects. Intermediate responses can omit it. The proxy withholds
-  malformed or ambiguous envelopes, unsupported encodings, additional recognizable JWTs and
-  responses over 64 KiB with HTTP 502. The upstream operation has already run at this point.
-- The client receives a locally signed JWT with a random ID, a local issuer and a bounded expiry.
-  Only explicitly listed boolean or 32-bit integer settings can be copied into it. Choose public
-  settings. The proxy relies on authenticated HTTPS and managed credentials for provenance. It reads
-  upstream JWT time claims without checking the provider's signing key. Clients that verify the
-  provider signature or rely on exact token bytes cannot use this feature.
-- Each use requires the exact issued placeholder, the same active exec session, HTTPS origin,
-  issuing rule and configured method and path. `bearer: true` puts the token in the Authorization
-  header in place of the API credential. A `field` use requires the original managed credentials and
-  selects one string inside a JSON body or, with `part`, inside a named multipart form field. Use
-  uncompressed bodies and one literal placeholder per request. Other bytes are preserved.
-- The proxy redacts the placeholder for decision review and human approval. It restores the original
-  after approval and checks validity again before sending. A placeholder can authorize retries and
-  parallel requests in its scope. Treat it and the exec proxy URL as sensitive. Exec registers the
-  random command trace through a live admin stream. Possession of that trace and the placeholder
-  during the command can authorize an allowed operation.
-- The proxy retains at most 256 JWTs of up to 8 KiB each in memory. Entries expire at the earlier of
-  the upstream expiry and one hour. Closing the command stream or restarting the proxy discards
-  them. Missing sessions, invalid uses and exhausted storage fail closed. These controls apply even
-  with decision review disabled. Responses outside the configured routes have no such guarantee.
+1. When a command first tries to use a substitute, open **Approvals**. Check the issuing endpoint,
+   destination and field, along with the rest of the request. **Allow once** resumes that single
+   request. **Allow and remember** also authorizes future matching uses. **Deny** discards it.
+1. Exact paths are the default. For a final UUID or 16–128 hexadecimal characters, you can choose
+   the displayed pattern instead. For example, `/files/{hex:32}` accepts a final 32-digit hex
+   segment. Verify that every ID covered by the pattern is appropriate. Earlier segments stay fixed.
+1. Open **Rules** to revoke a saved rule immediately. If the client disconnects or the 90-second
+   window closes, the proxy can show a suggestion there for up to 24 hours. **Save for future
+   requests** never replays the expired request. Restarting clears these in-memory suggestions.
+
+Each rule binds both HTTPS hosts and ports, methods, paths, response field, destination placement
+and the managed credential mapping. A different host requires explicit approval and must share the
+same registrable domain and port. The proxy uses the public suffix list, including private suffixes.
+Check that you trust both hosts. There are no wildcard hosts. Queries remain subject to normal
+review and do not select a token rule. A rule only permits credential use. The normal destination,
+marker, credential and decision checks still apply to every request.
+
+The proxy stores up to 128 saved rules in `credential-rules.json` in its existing state directory
+(`/var/lib/q15/proxy` by default). Keep this volume private and persistent. It includes route and
+field names and an identifier for the configured credential mapping. It excludes tokens, claims,
+query strings, header values and request bodies. Rules apply across commands on this proxy until
+revoked. Each command must still obtain its own token.
+
+#### Supported exchanges
+
+- Discovery covers verified HTTPS JSON responses to managed header requests and approved temporary
+  credential uses. Use canonical paths and header-only credential mappings. The proxy buffers up to
+  4 MiB of JSON. It replaces up to 16 JWT strings in successful responses. A malformed, oversized or
+  ambiguous protected response can return HTTP 502 after the upstream operation has run. Tunnels,
+  non-JSON bodies and unmanaged responses are outside discovery.
+- Send one literal substitute as an Authorization bearer token, a JSON string field, or a JSON field
+  inside a named multipart form part. Use uncompressed requests. A batch upload can return a second
+  token for a publish request. Each distinct handoff has its own approval.
+- The proxy redacts substitutes in decision requests and approval previews. It restores the original
+  after approval and checks validity again before sending. Treat the substitute and exec proxy URL
+  as sensitive. Together they can authorize a matching operation while the command runs.
+- The proxy retains at most 256 JWTs of up to 8 KiB each. They expire at the earlier of the upstream
+  expiry and one hour. Closing the exec command stream or restarting the proxy discards them.
+  Missing sessions, invalid uses and exhausted token storage fail closed.

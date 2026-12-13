@@ -44,6 +44,7 @@ type Server struct {
 	compiledRules []compiledRule
 	reviewSecrets [][]byte
 	tokens        tokenVault
+	tokenRules    *tokenRules
 	mitmAction    *goproxy.ConnectAction
 	egress        policy.Egress
 	bodyScanner   bodyScanner
@@ -84,6 +85,10 @@ func start(ctx context.Context, cfg Config, roots *x509.CertPool) (*Server, erro
 		return nil, fmt.Errorf("compile proxy rules: %w", err)
 	}
 
+	var tokenRules tokenRules
+	if err := tokenRules.load(cfg.StateDir); err != nil {
+		return nil, fmt.Errorf("load credential rules: %w", err)
+	}
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("listen egress proxy on %q: %w", listenAddr, err)
@@ -118,6 +123,7 @@ func start(ctx context.Context, cfg Config, roots *x509.CertPool) (*Server, erro
 
 	s := &Server{
 		listener:      listener,
+		tokenRules:    &tokenRules,
 		server:        httpServer,
 		errCh:         make(chan error, 1),
 		ca:            ca,

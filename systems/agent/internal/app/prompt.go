@@ -283,16 +283,10 @@ func renderRuntimeEnvironmentPrompt(
 		)
 	}
 	if info.ProxyEnabled {
-		revision := strings.TrimSpace(info.ProxyPolicyRevision)
-		if revision == "" {
-			revision = "present"
-		}
 		lines = append(
 			lines,
-			fmt.Sprintf(
-				"- Proxy-mediated exec env injection is enabled (policy revision: %s).",
-				revision,
-			),
+			"- The proxy injects managed credentials. Pass configured values unchanged. Keep steps that share temporary tokens in one exec session. Never print tokens or proxy URLs with credentials.",
+			"- Report approval only from session notices. Silence or a successful command alone cannot tell you whether approval occurred.",
 			"- Exec has no direct network route or external DNS; outbound HTTP(S) goes through `HTTP_PROXY`/`HTTPS_PROXY` (`http://q15-proxy:18080`). Tools that honour proxy env vars (`curl`, `git`, `gh`, `node` with `NODE_USE_ENV_PROXY=1`, `npm`, `nix`) work automatically.",
 			"- For non-HTTP TCP tools that ignore proxy env vars, tunnel through the proxy with `socat` (`socat TCP-LISTEN:<localport>,bind=127.0.0.1,reuseaddr,fork PROXY:q15-proxy:<host>:<port>,proxyport=18080`), connect to `127.0.0.1:<localport>`, and stop `socat` afterwards. TLS clients that ignore standard CA env vars can read the combined CA bundle at `$CURL_CA_BUNDLE` (or `$SSL_CERT_FILE`).",
 		)
@@ -315,8 +309,6 @@ func renderRuntimeEnvironmentPrompt(
 		"```text\n*** Begin Patch\n*** Update File: /memory/notes/inbox/todo.md\n@@\n unchanged line\n-old value\n+new value\n unchanged tail\n*** End Patch\n```",
 		"- Prefer exec for commands, builds, tests, formatting, git, and other CLI workflows, not for routine file reads or edits.",
 		"- The exec `packages` array is optional; omit it or pass `[]` for commands that only need the runtime shell, and include nix installables only when the command needs extra tools (for example `[\"nixpkgs#git\"]`).",
-		"- Use exec by providing the user command in `command` and optional nix installables in `packages`; the execution service starts a session, streams stdout/stderr internally, and returns when the command exits.",
-		"- Use exec for proxy-authenticated CLI flows such as `gh`, `git`, or `curl` when q15 is deployed with a separate q15-proxy instance.",
 		"- First run may bootstrap nix and fetch package indexes, so network access is required.",
 		"- Browser-specific command presets are not built in; use exec directly with explicit browser packages when needed.",
 	)

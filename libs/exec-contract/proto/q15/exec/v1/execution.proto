@@ -152,6 +152,7 @@ message SessionEvent {
     SessionStdinClosed stdin_closed = 6;
     SessionExited exited = 7;
     SessionTerminated terminated = 8;
+    SessionApprovalChanged approval_changed = 9;
   }
 }
 
@@ -164,6 +165,9 @@ message SessionOutput {
 }
 
 message SessionStdinClosed {}
+
+// Refresh the session snapshot and read receipts through the approval socket.
+message SessionApprovalChanged {}
 
 message SessionExited {
   int32 exit_code = 1;

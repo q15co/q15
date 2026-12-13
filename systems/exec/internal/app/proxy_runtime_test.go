@@ -31,6 +31,9 @@ func (s testProxyInfoServer) OpenTokenSession(
 	if err := stream.Send(&proxypb.OpenTokenSessionResponse{}); err != nil {
 		return err
 	}
+	if err := stream.Send(&proxypb.OpenTokenSessionResponse{ApprovalChanged: &proxypb.Refusal{ApprovalId: "test-hold"}}); err != nil {
+		return err
+	}
 	<-stream.Context().Done()
 	close(s.closed)
 	return nil
@@ -91,7 +94,7 @@ func TestBootstrapProxyRuntimeSucceeds(t *testing.T) {
 		t.Fatal("missing proxy capabilities")
 	}
 	startCtx, finishStart := context.WithCancel(t.Context())
-	revoke, err := profile.OpenTokenSession(startCtx, "ad3f6400ad3f6400ad3f6400ad3f6400")
+	updates, revoke, err := profile.OpenTokenSession(startCtx, "ad3f6400ad3f6400ad3f6400ad3f6400")
 	finishStart()
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +103,14 @@ func TestBootstrapProxyRuntimeSucceeds(t *testing.T) {
 	case <-closed:
 		t.Fatal("command lifetime tied to launch RPC")
 	default:
+	}
+	select {
+	case update := <-updates:
+		if update.GetApprovalId() != "test-hold" {
+			t.Fatalf("approval change = %v", update)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing hold notification")
 	}
 	revoke()
 	select {

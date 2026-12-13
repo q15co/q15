@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/textproto"
-	"slices"
 	"strings"
 )
 
@@ -59,7 +58,6 @@ func (p Proxy) NormalizedRules() []ProxyRule {
 			Name:              strings.TrimSpace(rule.Name),
 			MatchHosts:        normalizeList(rule.MatchHosts, true),
 			MatchPathPrefixes: normalizeList(rule.MatchPathPrefixes, false),
-			ResponseTokens:    slices.Clone(rule.ResponseTokens),
 		}
 		if len(rule.SetHeader) > 0 {
 			normalizedRule.SetHeader = make(map[string]string, len(rule.SetHeader))

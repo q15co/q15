@@ -283,7 +283,73 @@
   border-block-start: 1px solid var(--hairline);
 }
 
+.flow,
+.proposal {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  margin: 0;
+}
+.proposal h3 {
+  margin: 0;
+  font-size: var(--font-md);
+}
+.flow {
+  padding: var(--space-3);
+  background: var(--background);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+.endpoint {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  gap: var(--space-1);
+  font-size: var(--font-sm);
+}
+.endpoint dt,
+.endpoint span,
+.proposal small,
+.actions small {
+  color: var(--muted-foreground);
+}
+.endpoint dd {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.endpoint code,
+.pattern code {
+  font-size: var(--font-xs);
+}
+.pattern {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--font-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pattern code {
+  display: block;
+  margin-block-start: var(--space-1);
+}
+.pattern input {
+  accent-color: var(--primary);
+}
+.actions small {
+  margin-inline-end: auto;
+  align-self: center;
+}
+.list + .list,
+.list + .status {
+  margin-block-start: var(--space-4);
+}
 @media (max-width: 42rem) {
+  .proposal .actions button {
+    flex-grow: 1;
+    min-block-size: 2.75rem;
+  }
   .detailTitle h2 {
     font-size: var(--font-md);
   }

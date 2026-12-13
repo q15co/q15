@@ -3,12 +3,14 @@ import { useLayoutEffect, useRef } from "react";
 
 import type { EgressEntry, EgressRequest, EgressResult } from "../generated/protocol";
 
+import { RuleProposal } from "./credential-rules";
 import { Button } from "./ui/button";
 
 import styles from "./egress-approval.module.css";
 
 const riskLabels: Readonly<Record<string, string>> = {
   sensitive_disclosure: "Sensitive disclosure",
+  new_credential_use: "New credential use",
   credential_exposure: "Credential exposure",
   hateful_content: "Hateful content",
   reputational_risk: "Reputational risk",
@@ -56,6 +58,8 @@ function approvalStatus(result: EgressResult): string {
       return "The proxy's network policy blocked this request.";
     case "delivery_unknown":
       return "The destination did not confirm delivery. Check there before trying again.";
+    case "rule_error":
+      return "Could not save this rule. Refresh to approve the request once while it is still pending.";
     case "disabled":
       return "Egress approval is disabled on this stack.";
     default:
@@ -247,18 +251,25 @@ export function EgressApproval({
                 />
               ))}
             </div>
-            <footer className={styles.actions}>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => submit({ action: "deny", id: details.entry.id })}
-              >
-                Discard request
-              </Button>
-              <Button size="sm" onClick={() => submit({ action: "approve", id: details.entry.id })}>
-                Approve and send once
-              </Button>
-            </footer>
+            {details.rule === undefined ? (
+              <footer className={styles.actions}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => submit({ action: "deny", id: details.entry.id })}
+                >
+                  Discard request
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => submit({ action: "approve", id: details.entry.id })}
+                >
+                  Approve and send once
+                </Button>
+              </footer>
+            ) : (
+              <RuleProposal key={details.entry.id} rule={details.rule} live submit={submit} />
+            )}
           </article>
         )}
       </div>

@@ -7,17 +7,17 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
 // A slot includes the JSON quotes. All bytes outside it, including multipart
 // boundaries, filenames, number formatting and other parts, stay untouched.
 type tokenSlot struct {
-	start, end int
-	value      string
+	start, end         int
+	value, field, part string
 }
 
 func (s tokenSlot) replace(body []byte, value string) []byte {
@@ -29,102 +29,152 @@ func (s tokenSlot) replace(body []byte, value string) []byte {
 	return append(out, body[s.end:]...)
 }
 
-// A missing field is valid in intermediate responses. Duplicate keys along
-// the selected path are ambiguous even if one of them has a valid token.
-func jsonTokenSlot(data []byte, field string) (tokenSlot, bool) {
-	if !utf8.Valid(data) || !json.Valid(data) {
-		return tokenSlot{}, false
-	}
-	offset := 0
-	for name := range strings.SplitSeq(field, ".") {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		first, err := dec.Token()
-		if err != nil || first != json.Delim('{') {
-			return tokenSlot{}, false
-		}
-		var start, end int
-		var raw json.RawMessage
-		for dec.More() {
-			key, err := dec.Token()
-			if err != nil || dec.Decode(&raw) != nil {
-				return tokenSlot{}, false
-			}
-			if key != name {
-				continue
-			}
-			if end != 0 {
-				return tokenSlot{}, false
-			}
-			end = int(dec.InputOffset())
-			start = end - len(raw)
-		}
-		if end == 0 {
-			return tokenSlot{}, true
-		}
-		offset += start
-		data = data[start:end]
-		if bytes.Equal(data, []byte("null")) {
-			return tokenSlot{}, true
-		}
-	}
-	var value string
-	if json.Unmarshal(data, &value) != nil {
-		return tokenSlot{}, false
-	}
-	return tokenSlot{offset, offset + len(data), value}, true
+var fieldName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+type tokenScanner struct {
+	data  []byte
+	dec   *json.Decoder
+	slots []tokenSlot
 }
 
-func requestTokenSlot(body []byte, headers http.Header, use policy.TokenUse) (tokenSlot, bool) {
-	if len(bodyCodings(headers)) != 0 || headers.Get("Content-Transfer-Encoding") != "" {
+// Decode keys and strings, but keep wire offsets so that only the matching
+// string is replaced. Ambiguous keys cannot describe an authorization scope.
+func jsonTokenSlots(data []byte) ([]tokenSlot, bool) {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return nil, false
+	}
+	if !bytes.ContainsAny(data, ".\\") {
+		return nil, true
+	}
+	scan := tokenScanner{data: data, dec: json.NewDecoder(bytes.NewReader(data))}
+	scan.dec.UseNumber()
+	if !scan.walk("", 0) {
+		return nil, false
+	}
+	return scan.slots, true
+}
+
+func (s *tokenScanner) walk(path string, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	start := int(s.dec.InputOffset())
+	value, err := s.dec.Token()
+	if err != nil {
+		return false
+	}
+	switch v := value.(type) {
+	case json.Delim:
+		var seen map[string]bool
+		if v == '{' {
+			seen = make(map[string]bool)
+		}
+		for i := 0; s.dec.More(); i++ {
+			field := path
+			if v == '{' {
+				raw, err := s.dec.Token()
+				name, ok := raw.(string)
+				if err != nil || !ok || seen[name] || containsCompactToken([]byte(name)) {
+					return false
+				}
+				seen[name] = true
+				if !fieldName.MatchString(name) || field == "?" {
+					field = "?"
+				} else {
+					if field != "" {
+						field += "."
+					}
+					field += name
+				}
+			} else if field != "?" {
+				field += "[" + strconv.Itoa(i) + "]"
+			}
+			if !s.walk(field, depth+1) {
+				return false
+			}
+		}
+		_, err = s.dec.Token()
+		return err == nil
+	case string:
+		if !containsCompactToken([]byte(v)) {
+			return true
+		}
+		if path == "" || path == "?" || len(path) > 256 || len(s.slots) >= 16 {
+			return false
+		}
+		end := int(s.dec.InputOffset())
+		quote := bytes.IndexByte(s.data[start:end], '"')
+		if quote < 0 {
+			return false
+		}
+		s.slots = append(s.slots, tokenSlot{start: start + quote, end: end, value: v, field: path})
+	}
+	return true
+}
+
+func aliasSlot(data []byte) (tokenSlot, bool) {
+	slots, ok := jsonTokenSlots(data)
+	if ok {
+		for _, slot := range slots {
+			if strings.HasPrefix(slot.value, aliasPrefix) &&
+				string(data[slot.start+1:slot.end-1]) == slot.value {
+				return slot, true
+			}
+		}
+	}
+	return tokenSlot{}, false
+}
+
+func requestTokenSlot(body []byte, headers http.Header) (tokenSlot, bool) {
+	if len(bodyCodings(headers)) != 0 || headers.Get("Content-Transfer-Encoding") != "" ||
+		bytes.Count(body, []byte(aliasPrefix)) != 1 {
 		return tokenSlot{}, false
 	}
 	kind, params, err := mime.ParseMediaType(headers.Get("Content-Type"))
 	if err != nil {
 		return tokenSlot{}, false
 	}
-	if use.Part == "" {
-		if !isJSON(kind) {
-			return tokenSlot{}, false
-		}
-		return jsonTokenSlot(body, use.Field)
+	if isJSON(kind) {
+		return aliasSlot(body)
 	}
 	if kind != "multipart/form-data" || params["boundary"] == "" {
 		return tokenSlot{}, false
 	}
 	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
 	var slot tokenSlot
+	counts := make(map[string]int)
 	for i := 0; i <= maxReviewParts; i++ {
 		part, err := reader.NextRawPart()
 		if err == io.EOF {
-			return slot, slot.value != ""
+			return slot, slot.value != "" && counts[slot.part] == 1
 		}
+		if err != nil || i == maxReviewParts {
+			return tokenSlot{}, false
+		}
+		name := part.FormName()
+		counts[name]++
+		data, err := io.ReadAll(part)
 		if err != nil {
 			return tokenSlot{}, false
 		}
-		if part.FormName() != use.Part {
+		if !bytes.Contains(data, []byte(aliasPrefix)) {
 			continue
 		}
-		if slot.value != "" || part.Header.Get("Content-Transfer-Encoding") != "" ||
+		if !fieldName.MatchString(name) || part.Header.Get("Content-Transfer-Encoding") != "" ||
 			part.Header.Get("Content-Encoding") != "" ||
 			part.Header.Get("Content-Length") != "" ||
 			len(part.Header.Values("Content-Disposition")) != 1 {
 			return tokenSlot{}, false
 		}
-		data, err := io.ReadAll(part)
-		if err != nil {
-			return tokenSlot{}, false
-		}
-		local, ok := jsonTokenSlot(data, use.Field)
-		if !ok || local.value == "" {
-			return tokenSlot{}, false
-		}
-		// NextRawPart preserves the exact bytes. Only accept an unambiguous
-		// occurrence of this part in the original wire buffer.
+		local, ok := aliasSlot(data)
 		base := bytes.Index(body, data)
-		if base < 0 || bytes.LastIndex(body, data) != base {
+		if !ok || base < 0 || bytes.LastIndex(body, data) != base {
 			return tokenSlot{}, false
 		}
-		slot = tokenSlot{base + local.start, base + local.end, local.value}
+		slot = local
+		slot.part = name
+		slot.start += base
+		slot.end += base
 	}
 	return tokenSlot{}, false
 }

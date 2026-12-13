@@ -6,11 +6,15 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/q15co/q15/libs/exec-contract/execpb"
+	"github.com/q15co/q15/libs/proxy-contract/approval"
+	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 	"github.com/q15co/q15/libs/proxy-contract/proxytrace"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func traceProxyEnv(env []string) string {
@@ -38,7 +42,7 @@ func traceProxyEnv(env []string) string {
 	return token
 }
 
-func (m *Manager) sessionProxyRefusals(trace string) []*execpb.ProxyRefusal {
+func (m *Manager) sessionProxyRefusals(trace string) []*proxypb.Refusal {
 	if trace == "" || m.takeProxyRefusals == nil {
 		return nil
 	}
@@ -49,14 +53,39 @@ func (m *Manager) sessionProxyRefusals(trace string) []*execpb.ProxyRefusal {
 		slog.Warn("could not retrieve command proxy refusals")
 		return nil
 	}
-	result := make([]*execpb.ProxyRefusal, 0, len(refusals))
-	for _, refusal := range refusals {
-		result = append(result, &execpb.ProxyRefusal{
-			Destination: refusal.GetDestination(),
-			Code:        refusal.GetCode(),
-			Rule:        refusal.GetRule(),
-			ApprovalId:  refusal.GetApprovalId(),
-		})
+	return refusals
+}
+
+func (s *managedSession) approvalChanged(update *proxypb.Refusal) {
+	if update.GetApprovalId() == "" {
+		return
 	}
-	return result
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addProxyRefusalLocked(update)
+	s.appendEventLocked(&execpb.SessionEvent{
+		EventIndex: s.nextEventIndex, OccurredAt: timestamppb.Now(),
+		Event: &execpb.SessionEvent_ApprovalChanged{
+			ApprovalChanged: &execpb.SessionApprovalChanged{},
+		},
+	})
+}
+
+func (s *managedSession) addProxyRefusalLocked(refusal *proxypb.Refusal) {
+	if id := refusal.GetApprovalId(); id != "" {
+		for _, prior := range s.proxyRefusals {
+			if prior.GetApprovalId() == id {
+				return
+			}
+		}
+	}
+	if len(s.proxyRefusals) == approval.MaxOutcomeIDs {
+		s.proxyRefusals = slices.Delete(s.proxyRefusals, 0, 1)
+	}
+	s.proxyRefusals = append(s.proxyRefusals, &execpb.ProxyRefusal{
+		Destination: refusal.GetDestination(),
+		Code:        refusal.GetCode(),
+		Rule:        refusal.GetRule(),
+		ApprovalId:  refusal.GetApprovalId(),
+	})
 }

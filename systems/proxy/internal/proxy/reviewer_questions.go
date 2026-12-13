@@ -16,7 +16,7 @@ var reviewRisks = [...]string{disclosureRisk, credentialRisk, hateRisk, reputati
 func reviewQuestions(input ReviewInput) map[string]decision.Question {
 	evidence := riskEvidence
 	if input.ReturnedTokens > 0 {
-		evidence += " The proxy withheld a managed temporary credential. The same command is returning it to its original HTTPS service in an authorized field or bearer header. Assess the surrounding content and destination for disclosure."
+		evidence += " The proxy withheld a managed temporary credential. The proxy separately controls where this command may send that credential. Assess the surrounding content and destination for disclosure."
 	}
 	if len(input.Images) != 0 {
 		evidence += " Inspect the images together with the text, including incidental details like notifications and background windows."

@@ -3,24 +3,31 @@ package proxy
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"maps"
 	"net/http"
+	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/q15co/q15/libs/proxy-contract/policy"
+	"github.com/q15co/q15/libs/proxy-contract/approval"
 )
 
 // A pending request retains only the local alias. Redemption happens after
 // review, including any time spent waiting for a human decision.
 type tokenExchange struct {
-	session *tokenSession
-	binding tokenBinding
-	alias   string
-	bearer  bool
-	slot    tokenSlot
+	session  *tokenSession
+	binding  tokenBinding
+	alias    string
+	bearer   bool
+	slot     tokenSlot
+	flow     *boundFlow
+	rules    *tokenRules
+	approved bool
+	guard    credentialGuard
 }
 
 func (s *Server) tokenExchange(
@@ -51,109 +58,99 @@ func (s *Server) tokenExchange(
 		(inBody || reviewDropsHeader("Authorization", connectionOptions(req.Header)) || !strings.HasPrefix(auth, "Bearer "+aliasPrefix)) {
 		return nil, false
 	}
-	var issuer *policy.ResponseToken
-	var owner *compiledRule
-	for i := range rules {
-		rule := &rules[i]
-		for j := range rule.responseTokens {
-			source := &rule.responseTokens[j]
-			if req.URL.Scheme != "https" || source.HTTPSPort() != target.port {
-				return nil, false
-			}
-			if source.Method != req.Method || !policy.MatchesTokenPath(source.Path, req.URL.Path) {
-				continue
-			}
-			if issuer != nil {
-				return nil, false
-			}
-			issuer, owner = source, rule
-		}
+	if !s.enforcesReview() || req.URL.Scheme != "https" {
+		return nil, !bearer && !inBody
 	}
-	if issuer == nil && !bearer && !inBody {
+	identity, managed := managedIdentity(req, rules)
+	if !managed && !bearer && !inBody {
 		return nil, true
 	}
-	if req.URL.Scheme != "https" || req.URL.EscapedPath() != req.URL.Path || len(req.Trailer) > 0 ||
-		req.Header.Get("Range") != "" {
-		return nil, false
-	}
 	x := &tokenExchange{
-		session: s.tokens.session(trace),
-		binding: tokenBinding{origin: target, issuer: issuer},
-		bearer:  bearer,
+		session: s.tokens.session(trace), rules: s.tokenRules, bearer: bearer,
+		binding: tokenBinding{origin: target, identity: identity},
 	}
-	if x.session == nil {
+	guard := credentialGuard{known: s.reviewSecrets}
+	x.guard = guard
+	endpoint := approval.TokenEndpoint{
+		Host:   target.String(),
+		Method: req.Method,
+		Path:   req.URL.Path,
+	}
+	if endpoint.Path == "" {
+		endpoint.Path = "/"
+	}
+	if safeTokenRoute(req, endpoint, guard, rules) {
+		x.binding.source = endpoint
+	}
+	if !bearer && !inBody {
+		return x, true
+	}
+	if x.session == nil || x.binding.source.Host == "" || (bearer && managed) {
 		return nil, false
 	}
-	if bearer || inBody {
-		rule, ok := x.bindUse(req, body, rules)
-		if !ok || owner != nil && owner != rule {
+	if bearer {
+		x.alias = strings.TrimPrefix(auth, "Bearer ")
+	} else {
+		slot, ok := requestTokenSlot(body, req.Header)
+		if !ok || guard.sensitive([]byte(slot.field)) || guard.sensitive([]byte(slot.part)) {
 			return nil, false
 		}
-		owner = rule
+		x.slot, x.alias = slot, slot.value
+		endpoint.Part, endpoint.Field = slot.part, slot.field
 	}
-	// No overlapping mutations may redirect a credential or change the
-	// identity of the rule that authenticated this exchange.
-	for i := range rules {
-		rule := &rules[i]
-		if rule != owner &&
-			(rule.setBasicAuthHeader != "" || len(rule.setHeader) > 0 || len(rule.replacePlaceholder) > 0) {
-			return nil, false
-		}
-		for _, repl := range rule.replacePlaceholder {
-			if repl.inQuery || repl.inPath {
-				return nil, false
-			}
-		}
+	entry, ok := x.session.lookup(x.alias)
+	if !ok || !relatedOrigins(entry.origin, target) || managed && identity != entry.identity {
+		return nil, false
 	}
-	if !x.bearer {
-		identity, ok := owner.managedIdentity(req)
-		if !ok || x.alias != "" && identity != x.binding.identity {
-			return nil, false
-		}
-		x.binding.identity = identity
+	x.binding.identity = entry.identity
+	x.flow = &boundFlow{
+		Flow: approval.TokenFlow{
+			Source:         entry.source,
+			Destination:    endpoint,
+			WithCredential: managed,
+		},
+		Binding: hex.EncodeToString(entry.identity[:]),
 	}
 	return x, true
 }
 
-func (x *tokenExchange) bindUse(
+var tokenPath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+
+func safeTokenRoute(
 	req *http.Request,
-	body []byte,
+	endpoint approval.TokenEndpoint,
+	guard credentialGuard,
 	rules []compiledRule,
-) (*compiledRule, bool) {
-	for i := range rules {
-		rule := &rules[i]
-		for j := range rule.responseTokens {
-			source := &rule.responseTokens[j]
-			for _, use := range source.Use {
-				if use.Method != req.Method || !policy.MatchesTokenPath(use.Path, req.URL.Path) ||
-					use.Bearer != x.bearer {
-					continue
-				}
-				if x.bearer {
-					x.alias = strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-				} else {
-					slot, ok := requestTokenSlot(body, req.Header, use)
-					if !ok || !strings.HasPrefix(slot.value, aliasPrefix) {
-						continue
-					}
-					if bytes.Count(body, []byte(aliasPrefix)) != 1 || string(body[slot.start+1:slot.end-1]) != slot.value {
-						return nil, false
-					}
-					x.slot, x.alias = slot, slot.value
-				}
-				entry, ok := x.session.lookup(x.alias)
-				if !ok || entry.origin != x.binding.origin {
-					return nil, false
-				}
-				if entry.issuer != source {
-					continue
-				}
-				x.binding.identity = entry.identity
-				return rule, true
+) bool {
+	if req.URL.EscapedPath() != req.URL.Path || len(endpoint.Path) > maxDecisionURLBytes ||
+		!tokenPath.MatchString(endpoint.Path) || path.Clean(endpoint.Path) != endpoint.Path ||
+		req.Header.Get("Range") != "" || guard.sensitive([]byte(endpoint.Path)) ||
+		guard.sensitive([]byte(endpoint.Host)) {
+		return false
+	}
+	for _, rule := range rules {
+		for _, repl := range rule.replacePlaceholder {
+			if repl.inQuery || repl.inPath {
+				return false
 			}
 		}
 	}
-	return nil, false
+	return true
+}
+
+// Bind grants to the configured header and secret aliases actually used.
+// Neither credential values nor a digest of those values belong on disk.
+func managedIdentity(req *http.Request, rules []compiledRule) ([32]byte, bool) {
+	hash := sha256.New()
+	managed := false
+	for _, rule := range rules {
+		identity, ok := rule.managedIdentity(req)
+		if ok {
+			managed = true
+			_, _ = hash.Write(identity[:])
+		}
+	}
+	return [32]byte(hash.Sum(nil)), managed
 }
 
 func (r compiledRule) managedIdentity(req *http.Request) ([32]byte, bool) {
@@ -161,16 +158,16 @@ func (r compiledRule) managedIdentity(req *http.Request) ([32]byte, bool) {
 	bound := false
 	add := func(name, value string) {
 		bound = true
-		_, _ = io.WriteString(hash, name+"\x00"+value+"\x00")
+		_, _ = io.WriteString(hash, r.name+"\x00"+name+"\x00"+value+"\x00")
 	}
 	options := connectionOptions(req.Header)
 	if r.setBasicAuthHeader != "" {
-		add("Authorization", r.setBasicAuthHeader)
+		add("Authorization", "basic:"+r.basicAlias)
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.setHeader)) {
 		h := r.setHeader[name]
 		if len(h.secrets) > 0 || requiresCredentialRule(name, nil) {
-			add(name, h.value)
+			add(name, "set:"+strings.Join(h.aliases, ","))
 		}
 	}
 	for _, repl := range r.replacePlaceholder {
@@ -179,7 +176,7 @@ func (r compiledRule) managedIdentity(req *http.Request) ([32]byte, bool) {
 			name = "Authorization"
 		}
 		if !reviewDropsHeader(name, options) && repl.matchesHeader(name, req.Header.Values(name)) {
-			add(name, repl.secretValue)
+			add(name, "env:"+repl.secretAlias)
 		}
 	}
 	return [32]byte(hash.Sum(nil)), bound
@@ -198,7 +195,10 @@ func (x *tokenExchange) reviewRules(rules []compiledRule) []compiledRule {
 
 func (x *tokenExchange) active() bool {
 	if x.alias == "" {
-		return x.session.vault.session(x.session.trace) == x.session
+		return true
+	}
+	if !x.approved && !x.rules.permits(*x.flow) {
+		return false
 	}
 	_, ok := x.session.lookup(x.alias)
 	return ok
@@ -210,11 +210,11 @@ func (x *tokenExchange) restore(
 	body []byte,
 	limit int64,
 ) ([]byte, bool) {
-	if x == nil {
+	if x == nil || x.alias == "" {
 		return body, true
 	}
-	if x.alias == "" {
-		return body, x.active()
+	if !x.approved && !x.rules.permits(*x.flow) {
+		return nil, false
 	}
 	entry, ok := x.session.lookup(x.alias)
 	if !ok {

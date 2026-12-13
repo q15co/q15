@@ -41,7 +41,7 @@ type proxySessionProfile struct {
 	PolicyRevision   string
 	Env              []string
 	TakeRefusals     func(context.Context, string) ([]*proxypb.Refusal, error)
-	OpenTokenSession func(context.Context, string) (func(), error)
+	OpenTokenSession func(context.Context, string) (<-chan *proxypb.Refusal, func(), error)
 }
 
 func bootstrapProxyRuntime(

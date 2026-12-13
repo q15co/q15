@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/q15co/q15/libs/proxy-contract/policy"
@@ -18,7 +17,6 @@ type Rule struct {
 	Name               string
 	MatchHosts         []string
 	MatchPathPrefixes  []string
-	ResponseTokens     []policy.ResponseToken
 	SetHeader          map[string]string
 	SetBasicAuth       *BasicAuth
 	ReplacePlaceholder []PlaceholderReplacement
@@ -39,9 +37,10 @@ type PlaceholderReplacement struct {
 }
 
 type compiledRule struct {
+	name               string
+	basicAlias         string
 	matchHosts         map[string]struct{}
 	matchPathPrefixes  []string
-	responseTokens     []policy.ResponseToken
 	setHeader          map[string]compiledHeader
 	setBasicAuthHeader string
 	basicSecret        string
@@ -49,6 +48,7 @@ type compiledRule struct {
 }
 
 type compiledPlaceholderReplacement struct {
+	secretAlias           string
 	placeholder           string
 	secretValue           string
 	inHeader              bool
@@ -67,17 +67,9 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 	out := make([]compiledRule, 0, len(rules))
 	for i, rule := range rules {
 		compiled := compiledRule{
+			name:              rule.Name,
 			matchHosts:        make(map[string]struct{}, len(rule.MatchHosts)),
 			matchPathPrefixes: normalizePathPrefixes(rule.MatchPathPrefixes),
-			responseTokens:    slices.Clone(rule.ResponseTokens),
-		}
-		for j := range compiled.responseTokens {
-			token := &compiled.responseTokens[j]
-			token.Claims = slices.Clone(token.Claims)
-			token.Use = slices.Clone(token.Use)
-			if err := token.Validate(); err != nil {
-				return nil, fmt.Errorf("rule[%d].response_tokens: %w", i, err)
-			}
 		}
 		for _, rawHost := range rule.MatchHosts {
 			host := normalizeHostForMatch(rawHost)
@@ -128,6 +120,7 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					secretAlias,
 				)
 			}
+			compiled.basicAlias = secretAlias
 			compiled.basicSecret = secretValue
 			compiled.setBasicAuthHeader = "Basic " + base64.StdEncoding.EncodeToString(
 				[]byte(username+":"+secretValue),
@@ -151,6 +144,7 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					)
 				}
 				compiledRepl := compiledPlaceholderReplacement{
+					secretAlias: secretAlias,
 					placeholder: strings.TrimSpace(repl.Placeholder),
 					secretValue: secretValue,
 				}

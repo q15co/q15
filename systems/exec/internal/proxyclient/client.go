@@ -54,15 +54,21 @@ func (c *Client) GetRuntimeInfo(ctx context.Context) (*proxypb.GetRuntimeInfoRes
 	return c.client.GetRuntimeInfo(ctx, &proxypb.GetRuntimeInfoRequest{})
 }
 
-// TakeRefusals retrieves the diagnostics the proxy recorded for one command.
+// TakeRefusals completes the command and collects its final proxy diagnostics.
 func (c *Client) TakeRefusals(ctx context.Context, trace string) ([]*proxypb.Refusal, error) {
-	response, err := c.client.TakeRefusals(ctx, &proxypb.TakeRefusalsRequest{TraceToken: trace})
+	response, err := c.client.TakeRefusals(
+		ctx,
+		&proxypb.TakeRefusalsRequest{TraceToken: trace, CommandFinished: true},
+	)
 	return response.GetRefusals(), err
 }
 
 // OpenTokenSession keeps a command's temporary credentials alive until the
 // process exits, independently of the short-lived StartSession RPC.
-func (c *Client) OpenTokenSession(ctx context.Context, trace string) (func(), error) {
+func (c *Client) OpenTokenSession(
+	ctx context.Context,
+	trace string,
+) (<-chan *proxypb.Refusal, func(), error) {
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, cancel)
 	timer := time.AfterFunc(5*time.Second, cancel)
@@ -81,7 +87,24 @@ func (c *Client) OpenTokenSession(ctx context.Context, trace string) (func(), er
 	}
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, nil, err
 	}
-	return cancel, nil
+	updates := make(chan *proxypb.Refusal)
+	go func() {
+		defer close(updates)
+		for {
+			msg, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			if change := msg.GetApprovalChanged(); change != nil {
+				select {
+				case updates <- change:
+				case <-lifetime.Done():
+					return
+				}
+			}
+		}
+	}()
+	return updates, cancel, nil
 }

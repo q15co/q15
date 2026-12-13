@@ -42,11 +42,12 @@ func TestApprovalUnreadTracksUnviewedPendingRequests(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest("POST", "https://example.test/", nil)
 		id := srv.saveHeldRequest(
-			req,
+			req, "",
 			destination{host: "example.test", port: 443},
 			ReviewInput{},
 			nil,
 			[]string{disclosureRisk},
+			nil,
 		)
 		if id == nil {
 			t.Fatal("hold was not saved")

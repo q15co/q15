@@ -24,8 +24,35 @@ type EgressEntry struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
+// TokenEndpoint describes a single HTTPS operation. An empty field on the
+// destination denotes an Authorization bearer token.
+type TokenEndpoint struct {
+	Host   string `json:"host"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Field  string `json:"field,omitempty"`
+	Part   string `json:"part,omitempty"`
+}
+
+// TokenFlow is the public, credential-free scope of an approval.
+type TokenFlow struct {
+	Source         TokenEndpoint `json:"source"`
+	Destination    TokenEndpoint `json:"destination"`
+	WithCredential bool          `json:"with_credential"`
+}
+
+// TokenRule describes either a saved permission or a proxy-generated proposal.
+type TokenRule struct {
+	ID        string     `json:"id"`
+	Flow      TokenFlow  `json:"flow"`
+	Pattern   *TokenFlow `json:"pattern,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
 // EgressDetails presents a redacted preview before credentials are injected.
 type EgressDetails struct {
+	Rule             *TokenRule  `json:"rule,omitempty"`
 	Entry            EgressEntry `json:"entry"`
 	URL              string      `json:"url"`
 	Headers          []string    `json:"headers"`
@@ -39,6 +66,8 @@ type EgressDetails struct {
 // EgressResult carries the outcome of an approval command.
 type EgressResult struct {
 	Status         string         `json:"status"`
+	Rules          []TokenRule    `json:"rules,omitempty"`
+	Suggestions    []TokenRule    `json:"suggestions,omitempty"`
 	Pending        []EgressEntry  `json:"pending,omitempty"`
 	Details        *EgressDetails `json:"details,omitempty"`
 	UpstreamStatus int            `json:"upstream_status,omitempty"`

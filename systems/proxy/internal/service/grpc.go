@@ -21,8 +21,8 @@ type RuntimeInfo struct {
 	CACertPEM            []byte
 	EnvValues            map[string]string
 	PolicyRevision       string
-	TakeRefusals         func(string) []*proxypb.Refusal
-	OpenTokenSession     func(string) func()
+	TakeRefusals         func(string, bool) []*proxypb.Refusal
+	OpenTokenSession     func(string, chan<- *proxypb.Refusal) func()
 	Shutdown             <-chan struct{}
 }
 
@@ -87,7 +87,8 @@ func (s *GRPCServer) OpenTokenSession(
 	if s.info.OpenTokenSession == nil {
 		return status.Error(codes.FailedPrecondition, "response tokens disabled")
 	}
-	closeSession := s.info.OpenTokenSession(req.GetTraceToken())
+	updates := make(chan *proxypb.Refusal, 128)
+	closeSession := s.info.OpenTokenSession(req.GetTraceToken(), updates)
 	if closeSession == nil {
 		return status.Error(codes.ResourceExhausted, "token session unavailable")
 	}
@@ -95,11 +96,18 @@ func (s *GRPCServer) OpenTokenSession(
 	if err := stream.Send(&proxypb.OpenTokenSessionResponse{}); err != nil {
 		return err
 	}
-	select {
-	case <-stream.Context().Done():
-	case <-s.info.Shutdown:
+	for {
+		select {
+		case <-stream.Context().Done():
+			return nil
+		case <-s.info.Shutdown:
+			return nil
+		case update := <-updates:
+			if err := stream.Send(&proxypb.OpenTokenSessionResponse{ApprovalChanged: update}); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
 }
 
 // TakeRefusals returns proxy diagnostics associated with one command.
@@ -113,7 +121,9 @@ func (s *GRPCServer) TakeRefusals(
 	if s.info.TakeRefusals == nil {
 		return &proxypb.TakeRefusalsResponse{}, nil
 	}
-	return &proxypb.TakeRefusalsResponse{Refusals: s.info.TakeRefusals(req.GetTraceToken())}, nil
+	return &proxypb.TakeRefusalsResponse{
+		Refusals: s.info.TakeRefusals(req.GetTraceToken(), req.GetCommandFinished()),
+	}, nil
 }
 
 func cloneStringMap(values map[string]string) map[string]string {

@@ -12,7 +12,7 @@ import (
 
 const (
 	withheldCredential = "[credential withheld]"
-	returnedCredential = "[temporary token returned to source]"
+	returnedCredential = "[managed temporary credential]"
 )
 
 func tokenField(name string) bool {
@@ -129,7 +129,7 @@ func (g credentialGuard) sensitive(data []byte) bool {
 		}
 		// Also handle a Base64 string in a JSON or header value. Whole-body
 		// wrappers have already been decoded by the body scanner.
-		if len(data) < 16 || len(data) > tokenResponseLimit {
+		if len(data) < 16 || len(data) > 64<<10 {
 			return false
 		}
 		decoded, ok := decodeDecisionBase64(data)

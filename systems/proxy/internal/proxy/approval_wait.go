@@ -29,11 +29,20 @@ func (s *egressRequest) connected(req *http.Request) bool {
 	}
 	waiting := false
 	err = raw.Control(func(fd uintptr) {
-		events := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-		n, err := unix.Poll(events, 0)
-		waiting = err == nil && n == 0
+		waiting = tunnelWaiting(int32(fd), unix.Poll)
 	})
 	return err == nil && waiting
+}
+
+func tunnelWaiting(fd int32, poll func([]unix.PollFd, int) (int, error)) bool {
+	events := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
+	for {
+		n, err := poll(events, 0)
+		// A signal can interrupt even a zero-timeout poll on an idle socket.
+		if err != unix.EINTR {
+			return err == nil && n == 0
+		}
+	}
 }
 
 func (s *Server) awaitApproval(

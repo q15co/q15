@@ -9,6 +9,7 @@ import {
   WifiOff,
   CircleAlert,
   ShieldAlert,
+  ListChecks,
 } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import * as motion from "motion/react-m";
@@ -19,6 +20,7 @@ import type { ChatStore } from "./application/chat-store";
 
 import { Brand } from "./components/brand";
 import { Composer } from "./components/composer";
+import { CredentialRules } from "./components/credential-rules";
 import { EgressApproval } from "./components/egress-approval";
 import { MediaContext } from "./components/media-context";
 import { Transcript } from "./components/transcript";
@@ -56,7 +58,8 @@ export function App({
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [theme, setTheme] = useState(initialTheme);
   const [menu, setMenu] = useState(false);
-  const [egressOpen, setEgressOpen] = useState(false);
+  const [page, setPage] = useState<"Chat" | "Approvals" | "Rules">("Chat");
+  const egressOpen = page !== "Chat";
   const workspaceTitle = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState(shareNotice ?? null);
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -90,15 +93,15 @@ export function App({
     };
   }, [store]);
   useLayoutEffect(() => {
-    if (egressOpen) workspaceTitle.current?.focus();
-  }, [egressOpen]);
+    if (page !== "Chat") workspaceTitle.current?.focus();
+  }, [page]);
   const connected = state.connection === "connected";
   const unreadApprovals = state.egressUnread ?? 0;
   const unauthorized = state.connection === "unauthorized";
   return (
     <div className={styles.appShell}>
       <a className={styles.skipLink} href={egressOpen ? "#workspace-title" : "#message-input"}>
-        {egressOpen ? "Skip to approvals" : "Skip to message input"}
+        {egressOpen ? `Skip to ${page.toLowerCase()}` : "Skip to message input"}
       </a>
       <AnimatePresence initial={false}>
         {menu && (
@@ -137,7 +140,7 @@ export function App({
             aria-current={egressOpen ? undefined : "page"}
             onClick={() => {
               if (egressOpen) {
-                setEgressOpen(false);
+                setPage("Chat");
                 store.closeEgress();
               }
               setMenu(false);
@@ -150,12 +153,12 @@ export function App({
           {!preview && (
             <button
               type="button"
-              className={clsx(styles.navItem, egressOpen && styles.navActive)}
-              aria-current={egressOpen ? "page" : undefined}
+              className={clsx(styles.navItem, page === "Approvals" && styles.navActive)}
+              aria-current={page === "Approvals" ? "page" : undefined}
               aria-label={unreadApprovals > 0 ? `Approvals, ${unreadApprovals} unread` : undefined}
               disabled={!connected}
               onClick={() => {
-                setEgressOpen(true);
+                setPage("Approvals");
                 setMenu(false);
                 store.egress({ action: "view" });
               }}
@@ -167,8 +170,25 @@ export function App({
                   {unreadApprovals}
                 </span>
               ) : (
-                egressOpen && <span className={styles.navDot} />
+                page === "Approvals" && <span className={styles.navDot} />
               )}
+            </button>
+          )}
+          {!preview && (
+            <button
+              type="button"
+              className={clsx(styles.navItem, page === "Rules" && styles.navActive)}
+              aria-current={page === "Rules" ? "page" : undefined}
+              disabled={!connected}
+              onClick={() => {
+                setPage("Rules");
+                setMenu(false);
+                store.egress({ action: "rules" });
+              }}
+            >
+              <ListChecks size={17} />
+              <span>Rules</span>
+              {page === "Rules" && <span className={styles.navDot} />}
             </button>
           )}
         </div>
@@ -218,10 +238,16 @@ export function App({
               <Menu />
             </Button>
             <span className={styles.topbarIcon}>
-              {egressOpen ? <ShieldAlert size={17} /> : <MessageSquare size={17} />}
+              {page === "Rules" ? (
+                <ListChecks size={17} />
+              ) : egressOpen ? (
+                <ShieldAlert size={17} />
+              ) : (
+                <MessageSquare size={17} />
+              )}
             </span>
             <h1 id="workspace-title" tabIndex={-1} ref={workspaceTitle}>
-              {egressOpen ? "Approvals" : "Chat"}
+              {page}
             </h1>
           </div>
           <div className={styles.topbarRight}>
@@ -264,7 +290,13 @@ export function App({
             )}
           </output>
         )}
-        {egressOpen && !unauthorized && (
+        {page === "Rules" && !unauthorized && (
+          <CredentialRules
+            result={state.egress ?? null}
+            submit={(request) => store.egress(request)}
+          />
+        )}
+        {page === "Approvals" && !unauthorized && (
           <EgressApproval
             result={state.egress ?? null}
             submit={(request) => store.egress(request)}

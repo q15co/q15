@@ -25,10 +25,11 @@ func TestGRPCServerReturnsRuntimeInfo(t *testing.T) {
 		CACertPEM:            []byte("cert"),
 		EnvValues:            map[string]string{"GH_TOKEN": "__Q15_PROXY_ENV_test__"},
 		PolicyRevision:       "rev-123",
-		OpenTokenSession: func(token string) func() {
+		OpenTokenSession: func(token string, updates chan<- *proxypb.Refusal) func() {
 			if token != trace {
 				return nil
 			}
+			updates <- &proxypb.Refusal{ApprovalId: "test-hold"}
 			return func() { close(revoked) }
 		},
 	})
@@ -79,8 +80,12 @@ func TestGRPCServerReturnsRuntimeInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stream.Recv(); err != nil {
-		t.Fatal(err)
+	if ack, err := stream.Recv(); err != nil || ack.GetApprovalChanged() != nil {
+		t.Fatalf("registration = %v, %v", ack, err)
+	}
+	if update, err := stream.Recv(); err != nil ||
+		update.GetApprovalChanged().GetApprovalId() != "test-hold" {
+		t.Fatalf("hold notification = %v, %v", update, err)
 	}
 	select {
 	case <-revoked:

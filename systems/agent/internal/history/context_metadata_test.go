@@ -47,8 +47,11 @@ func TestContextCountsAndPreservesFinalInstructionsAfterMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(result[len(result)-1], tail) ||
-		!strings.Contains(conversation.TextValue(result[len(result)-2]), "<context_window ") {
-		t.Fatal("final instruction did not follow the context metadata")
+		!reflect.DeepEqual(
+			result[len(result)-2],
+			input,
+		) || result[1].Role != conversation.SystemRole {
+		t.Fatal("runtime note displaced the input or final instruction")
 	}
 	metadata := readWindowMetadata(t, result)
 	measured, err := agent.RequestEstimatedTokens(result, nil)
@@ -131,9 +134,9 @@ func TestContextCountersIncludeTheirOwnCostAndRefreshPerModelStep(t *testing.T) 
 		)
 	}
 	if conversation.TextValue(first[0]) != conversation.TextValue(system[0]) ||
-		!strings.Contains(conversation.TextValue(first[len(first)-1]), "<context_window ") ||
-		first[len(first)-1].Role != conversation.UserRole {
-		t.Fatal("live context counter changed the stable prefix or was not appended at the tail")
+		!strings.Contains(conversation.TextValue(first[1]), "<context_window ") ||
+		first[1].Role != conversation.SystemRole || !reflect.DeepEqual(first[len(first)-1], input) {
+		t.Fatal("runtime note must follow stable system instructions and precede the conversation")
 	}
 	active := []conversation.Message{
 		conversation.AssistantMessage(conversation.ToolCall("inspect", "inspect", `{}`)),
@@ -155,6 +158,9 @@ func TestContextCountersIncludeTheirOwnCostAndRefreshPerModelStep(t *testing.T) 
 		t.Fatal(err)
 	}
 	two := readWindowMetadata(t, second)
+	if !reflect.DeepEqual(second[len(second)-len(active):], active) {
+		t.Fatal("runtime note displaced the active tool exchange")
+	}
 	if conversation.TextValue(second[0]) != conversation.TextValue(first[0]) {
 		t.Fatal("tool step changed the cacheable system prefix")
 	}
@@ -218,10 +224,9 @@ func TestCurrentRuntimeBuildDoesNotComeFromConversationHistory(t *testing.T) {
 			build,
 		)
 	}
-	if !strings.Contains(
-		conversation.TextValue(messages[len(messages)-1]),
-		"version claims and counters in conversation history describe earlier requests",
-	) {
+	if messages[1].Role != conversation.SystemRole ||
+		!strings.Contains(conversation.TextValue(messages[1]), "supersede historical values") ||
+		!strings.Contains(conversation.TextValue(messages[len(messages)-1]), retired) {
 		t.Fatal("current runtime note did not distinguish historical build claims")
 	}
 }

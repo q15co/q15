@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -131,10 +132,6 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 			t.Error("lost surrounding evidence or provenance")
 		}
 	})
-	target, err := parseDestination(upstream.Listener.Addr().String(), 443)
-	if err != nil {
-		t.Fatal(err)
-	}
 	cfg := Config{
 		StateDir: t.TempDir(), Reviewer: reviewer,
 		Egress: policy.Egress{
@@ -143,31 +140,6 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 		Rules: []Rule{
 			{
 				MatchHosts: []string{"127.0.0.1"},
-				ResponseTokens: []policy.ResponseToken{
-					{
-						Method: "GET",
-						Path:   "/session",
-						Port:   target.port,
-						Field:  "result.jwt",
-						Use: []policy.TokenUse{
-							{Method: "POST", Path: "/upload/*", Bearer: true},
-						},
-					},
-					{
-						Method: "POST",
-						Path:   "/upload/*",
-						Port:   target.port,
-						Field:  "result.jwt",
-						Use: []policy.TokenUse{
-							{
-								Method: "POST",
-								Path:   "/version",
-								Part:   "metadata",
-								Field:  "assets.jwt",
-							},
-						},
-					},
-				},
 				ReplacePlaceholder: []PlaceholderReplacement{{
 					Placeholder: placeholder, Secret: "auth", In: []string{"header"},
 				}},
@@ -183,7 +155,7 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	closeSession := s.OpenTokenSession(trace)
+	closeSession := s.OpenTokenSession(trace, nil)
 	t.Cleanup(closeSession)
 	client := tracedClient(t, s, trace)
 	request := func(ctx context.Context, method, path string, body io.Reader) *http.Request {
@@ -215,13 +187,44 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 	initial := readAlias(resp)
 	send := request(t.Context(), "POST", "/upload/hash?base64=true", nil)
 	send.Header.Set("Authorization", "Bearer "+initial)
-	resp, err = client.Do(send)
+	approve := func(req *http.Request, action string) (*http.Response, error) {
+		t.Helper()
+		type outcome struct {
+			response *http.Response
+			err      error
+		}
+		done := make(chan outcome, 1)
+		go func() { resp, err := client.Do(req); done <- outcome{resp, err} }()
+		id := waitForHold(t, s)
+		details := s.EgressApproval(
+			t.Context(),
+			approval.EgressRequest{Action: "inspect", ID: id},
+		).Details
+		preview, _ := json.Marshal(details)
+		if details == nil || details.Rule == nil || bytes.Contains(preview, []byte(aliasPrefix)) ||
+			bytes.Contains(
+				preview,
+				[]byte("canary"),
+			) || bytes.Contains(preview, []byte(placeholder)) {
+			t.Fatal("unexpected credential preview")
+		}
+		result := s.EgressApproval(t.Context(), approval.EgressRequest{Action: action, ID: id})
+		if result.Status != "sent" {
+			t.Fatalf("approval failed: %s", result.Status)
+		}
+		got := <-done
+		return got.response, got.err
+	}
+	resp, err = approve(send, "approve")
 	if err != nil {
 		t.Fatal(err)
 	}
 	alias := readAlias(resp)
 	payload := bytes.Replace(form.Bytes(), []byte(token), []byte(alias), 1)
-	resp, err = client.Do(request(t.Context(), "POST", "/version", bytes.NewReader(payload)))
+	resp, err = approve(
+		request(t.Context(), "POST", "/version", bytes.NewReader(payload)),
+		"remember",
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,8 +242,22 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 		)
 	}
 
+	rules := s.EgressApproval(t.Context(), approval.EgressRequest{Action: "rules"}).Rules
+	if len(rules) != 1 || rules[0].Flow.Destination.Part != "metadata" ||
+		rules[0].Flow.Destination.Field != "assets.jwt" ||
+		rules[0].Flow.Source.Path != "/upload/hash" {
+		t.Fatal("wrong permission saved")
+	}
+	persisted, err := os.ReadFile(s.tokenRules.file)
+	if err != nil || bytes.Contains(persisted, []byte("canary")) ||
+		bytes.Contains(persisted, []byte(aliasPrefix)) ||
+		bytes.Contains(persisted, []byte(placeholder)) ||
+		bytes.Contains(persisted, []byte(token)) ||
+		bytes.Contains(persisted, []byte("base64")) {
+		t.Fatal("saved rules exposed request contents")
+	}
 	const otherTrace = "ddccbbaaddccbbaaddccbbaaddccbbaa"
-	t.Cleanup(s.OpenTokenSession(otherTrace))
+	t.Cleanup(s.OpenTokenSession(otherTrace, nil))
 	other := tracedClient(t, s, otherTrace)
 	for _, tc := range []struct {
 		client *http.Client
@@ -248,11 +265,7 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 		data   []byte
 	}{
 		{other, "/version", payload},
-		{client, "/wrong", payload},
 		{client, "/version", bytes.Replace(payload, []byte(alias), []byte(alias+"x"), 1)},
-		{client, "/version", bytes.Replace(payload, []byte("assets"), []byte("other"), 1)},
-		{client, "/version", bytes.Replace(payload, []byte("metadata"), []byte("elsewhere"), 1)},
-		{client, "/version", bytes.Replace(payload, []byte(alias), []byte(initial), 1)},
 	} {
 		resp, err = tc.client.Do(request(t.Context(), "POST", tc.path, bytes.NewReader(tc.data)))
 		if err != nil {
@@ -320,6 +333,31 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 		upstreamCalls.Load() != 4 ||
 		reviewCalls.Load() != 3 {
 		t.Fatalf("approval failed to resume the original upload: %v, %v", result, err)
+	}
+	repeat := request(t.Context(), "POST", "/version", bytes.NewReader(payload))
+	repeatCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	resp, err = client.Do(repeat.WithContext(repeatCtx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || reviewCalls.Load() != 4 ||
+		upstreamCalls.Load() != 5 {
+		t.Fatal("saved credential scope bypassed review or failed to authorize")
+	}
+	s.EgressApproval(t.Context(), approval.EgressRequest{Action: "revoke_rule", ID: rules[0].ID})
+	resp, err = approve(
+		request(t.Context(), "POST", "/version", bytes.NewReader(payload)),
+		"approve",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated ||
+		len(s.EgressApproval(t.Context(), approval.EgressRequest{Action: "rules"}).Rules) != 0 {
+		t.Fatal("one-time approval after revocation created a rule")
 	}
 }
 

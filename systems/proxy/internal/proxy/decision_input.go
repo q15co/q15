@@ -37,7 +37,7 @@ type ReviewInput struct {
 	Partial          []string    `json:"partial_review,omitempty"`
 	Omissions        []string    `json:"omissions,omitempty"`
 	Images           []string    `json:"-"`
-	ReturnedTokens   int         `json:"temporary_tokens_returned_to_source,omitempty"`
+	ReturnedTokens   int         `json:"managed_temporary_tokens,omitempty"`
 	markerMatch      bool
 	localCredential  bool
 }

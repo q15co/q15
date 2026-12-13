@@ -22,10 +22,14 @@ const (
 )
 
 type pendingRequest struct {
+	trace    string
+	notify   func()
 	target   destination
 	entry    approval.EgressEntry
 	preview  approval.EgressDetails
 	queue    *pendingApprovals
+	proposal *boundFlow
+	rules    *tokenRules
 	decision chan bool
 	response chan approval.EgressResult
 	size     int
@@ -43,10 +47,12 @@ type pendingApprovals struct {
 
 func (s *Server) saveHeldRequest(
 	req *http.Request,
+	trace string,
 	target destination,
 	input ReviewInput,
 	body []byte,
 	risks []string,
+	proposal *boundFlow,
 ) *pendingRequest {
 	size := len(req.Host) + len(req.URL.String())
 	if size > maxApprovalHeaders {
@@ -96,6 +102,7 @@ func (s *Server) saveHeldRequest(
 	headers := input.previewHeaders()
 	slices.Sort(headers)
 	pending := &pendingRequest{
+		trace:    trace,
 		target:   target,
 		entry:    entry,
 		size:     size,
@@ -113,8 +120,21 @@ func (s *Server) saveHeldRequest(
 			LocationMetadata: input.LocationMetadata,
 		},
 	}
+	if proposal != nil {
+		pending.proposal, pending.rules = proposal, s.tokenRules
+		preview := savedRule{
+			boundFlow: *proposal,
+			ID:        id,
+			CreatedAt: time.Now().UTC(),
+		}.preview(
+			true,
+		)
+		pending.preview.Rule = &preview
+	}
 	pending.timer = time.AfterFunc(approvalLifetime, pending.expire)
 	queue.requests[id] = pending
+	pending.notify = s.trackApproval(trace, entry)
+	pending.notify()
 	queue.signalUnreadChange()
 	return pending
 }
@@ -139,20 +159,28 @@ func (queue *pendingApprovals) list(markSeen bool) []approval.EgressEntry {
 	return entries
 }
 
-func (queue *pendingApprovals) find(id, action string) *pendingRequest {
+func (queue *pendingApprovals) find(id, action string) (*pendingRequest, string) {
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
 	pending := queue.requests[id]
 	if pending == nil || !time.Now().Before(pending.entry.ExpiresAt) {
-		return nil
+		return nil, "expired"
 	}
 	switch action {
+	case "remember", "remember_pattern":
+		if pending.proposal == nil {
+			return nil, "invalid"
+		}
+		if pending.rules.remember(*pending.proposal, action == "remember_pattern") != nil {
+			return nil, "rule_error"
+		}
+		pending.resolve("sending")
 	case "approve":
 		pending.resolve("sending")
 	case "deny":
 		pending.resolve("denied")
 	}
-	return pending
+	return pending, ""
 }
 
 // resolve is called under the queue lock. Only the original handler can
@@ -163,7 +191,25 @@ func (pending *pendingRequest) resolve(status string) {
 	pending.timer.Stop()
 	q.signalUnreadChange()
 	q.recordOutcome(approval.Outcome{ID: pending.entry.ID, Status: status})
+	if status == "expired" && pending.proposal != nil {
+		pending.rules.missedApproval(*pending.proposal)
+	}
+	if status != "sending" {
+		pending.notify()
+	}
 	pending.decision <- status == "sending"
+}
+
+// Command exit can precede detection of a closed CONNECT socket. Only
+// unresolved requests belong to the queue. An approved send keeps its receipt.
+func (queue *pendingApprovals) expireCommand(trace string) {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	for _, pending := range queue.requests {
+		if pending.trace == trace {
+			pending.resolve("expired")
+		}
+	}
 }
 
 func (pending *pendingRequest) expire() {
@@ -187,6 +233,7 @@ func (pending *pendingRequest) finish(status string, code int) {
 		)
 	}
 	q.mu.Unlock()
+	pending.notify()
 	pending.response <- approval.EgressResult{Status: status, UpstreamStatus: code}
 }
 
@@ -213,15 +260,19 @@ func (s *Server) EgressApproval(
 			Pending: s.approvals.list(request.Action == "view"),
 		}
 	}
-	if request.Action != "inspect" && request.Action != "approve" && request.Action != "deny" {
-		return approval.EgressResult{Status: "invalid"}
-	}
 	if ctx.Err() != nil {
 		return approval.EgressResult{Status: "unavailable"}
 	}
-	pending := s.approvals.find(request.ID, request.Action)
+	switch request.Action {
+	case "rules", "revoke_rule", "save_rule", "save_pattern", "dismiss_rule":
+		return s.tokenRules.manage(request)
+	case "inspect", "approve", "remember", "remember_pattern", "deny":
+	default:
+		return approval.EgressResult{Status: "invalid"}
+	}
+	pending, problem := s.approvals.find(request.ID, request.Action)
 	if pending == nil {
-		return approval.EgressResult{Status: "expired"}
+		return approval.EgressResult{Status: problem}
 	}
 	switch request.Action {
 	case "inspect":

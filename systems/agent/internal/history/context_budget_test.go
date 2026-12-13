@@ -57,10 +57,10 @@ func TestContextUsesModelWindowThroughoutToolLoop(t *testing.T) {
 						metadata,
 					)
 				}
-				if strings.Contains(conversation.TextValue(messages[1]), "OLD_SOURCE") {
+				if strings.Contains(conversation.TextValue(messages[2]), "OLD_SOURCE") {
 					t.Fatal("starting history exceeded its assembly budget")
 				}
-				first = conversation.CloneMessages(messages[:len(messages)-1])
+				first = conversation.CloneMessages(messages[2:])
 				return agent.ModelClientResult{Messages: []conversation.Message{
 					conversation.AssistantMessage(
 						conversation.Reasoning(reasoning, nil),
@@ -68,14 +68,14 @@ func TestContextUsesModelWindowThroughoutToolLoop(t *testing.T) {
 					),
 				}}
 			}
-			if !reflect.DeepEqual(messages[:len(first)], first) {
+			if !reflect.DeepEqual(messages[2:2+len(first)], first) {
 				t.Fatal("accumulated work changed the starting context")
 			}
 			if metadata.Estimated <= 100000 ||
-				messages[len(messages)-2].Parts[0].Content != output {
+				messages[len(messages)-1].Parts[0].Content != output {
 				t.Fatal("active evidence was shortened even though it fits the model window")
 			}
-			if messages[len(messages)-3].Parts[0].Text != reasoning {
+			if messages[len(messages)-2].Parts[0].Text != reasoning {
 				t.Fatal("active reasoning text was shortened below the model window")
 			}
 			return agent.ModelClientResult{Messages: []conversation.Message{
@@ -129,7 +129,7 @@ func TestContextModelWindowAllowsLargeEncodedEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if size <= 4*1024*1024 || result[len(result)-2].Parts[0].Content != output {
+	if size <= 4*1024*1024 || result[len(result)-1].Parts[0].Content != output {
 		t.Fatal("evidence was shortened below the model window")
 	}
 	if request[len(request)-1].Parts[0].Content != output {
@@ -150,7 +150,7 @@ func TestContextMandatoryInputCanExceedAssemblyTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(result[len(result)-2], input) ||
+	if !reflect.DeepEqual(result[len(result)-1], input) ||
 		readWindowMetadata(t, result).Estimated <= 100000 {
 		t.Fatal("mandatory input was constrained by the history assembly target")
 	}
@@ -189,7 +189,7 @@ func TestContextModelGrowthKeepsStartingHistorySelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(first[:len(first)-1], second[:len(second)-1]) {
+	if !reflect.DeepEqual(first[2:], second[2:]) {
 		t.Fatal("larger model reintroduced history omitted during initial assembly")
 	}
 	if readWindowMetadata(t, first).Budget != 5735 ||
@@ -210,7 +210,7 @@ func TestContextModelGrowthKeepsStartingHistorySelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if readWindowMetadata(t, small).Estimated > 5735 ||
-		small[len(small)-2].Parts[0].Content == output {
+		small[len(small)-1].Parts[0].Content == output {
 		t.Fatal("actual small-model capacity did not constrain accumulated evidence")
 	}
 	large, err := snapshot.fitRequest(t.Context(), agent.ModelContext{
@@ -219,8 +219,8 @@ func TestContextModelGrowthKeepsStartingHistorySelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if large[len(large)-2].Parts[0].Content != output ||
-		!reflect.DeepEqual(first[:len(first)-1], large[:len(first)-1]) {
+	if large[len(large)-1].Parts[0].Content != output ||
+		!reflect.DeepEqual(first[2:], large[2:len(first)]) {
 		t.Fatal("fitting to a smaller model permanently changed history or evidence")
 	}
 }

@@ -1245,6 +1245,7 @@ type SessionEvent struct {
 	//	*SessionEvent_StdinClosed
 	//	*SessionEvent_Exited
 	//	*SessionEvent_Terminated
+	//	*SessionEvent_ApprovalChanged
 	Event         isSessionEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1355,6 +1356,15 @@ func (x *SessionEvent) GetTerminated() *SessionTerminated {
 	return nil
 }
 
+func (x *SessionEvent) GetApprovalChanged() *SessionApprovalChanged {
+	if x != nil {
+		if x, ok := x.Event.(*SessionEvent_ApprovalChanged); ok {
+			return x.ApprovalChanged
+		}
+	}
+	return nil
+}
+
 type isSessionEvent_Event interface {
 	isSessionEvent_Event()
 }
@@ -1383,6 +1393,10 @@ type SessionEvent_Terminated struct {
 	Terminated *SessionTerminated `protobuf:"bytes,8,opt,name=terminated,proto3,oneof"`
 }
 
+type SessionEvent_ApprovalChanged struct {
+	ApprovalChanged *SessionApprovalChanged `protobuf:"bytes,9,opt,name=approval_changed,json=approvalChanged,proto3,oneof"`
+}
+
 func (*SessionEvent_Started) isSessionEvent_Event() {}
 
 func (*SessionEvent_Stdout) isSessionEvent_Event() {}
@@ -1394,6 +1408,8 @@ func (*SessionEvent_StdinClosed) isSessionEvent_Event() {}
 func (*SessionEvent_Exited) isSessionEvent_Event() {}
 
 func (*SessionEvent_Terminated) isSessionEvent_Event() {}
+
+func (*SessionEvent_ApprovalChanged) isSessionEvent_Event() {}
 
 type SessionStarted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1519,6 +1535,43 @@ func (*SessionStdinClosed) Descriptor() ([]byte, []int) {
 	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{22}
 }
 
+// Refresh the session snapshot and read receipts through the approval socket.
+type SessionApprovalChanged struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionApprovalChanged) Reset() {
+	*x = SessionApprovalChanged{}
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionApprovalChanged) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionApprovalChanged) ProtoMessage() {}
+
+func (x *SessionApprovalChanged) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionApprovalChanged.ProtoReflect.Descriptor instead.
+func (*SessionApprovalChanged) Descriptor() ([]byte, []int) {
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{23}
+}
+
 type SessionExited struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ExitCode      int32                  `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
@@ -1528,7 +1581,7 @@ type SessionExited struct {
 
 func (x *SessionExited) Reset() {
 	*x = SessionExited{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1540,7 +1593,7 @@ func (x *SessionExited) String() string {
 func (*SessionExited) ProtoMessage() {}
 
 func (x *SessionExited) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[23]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1553,7 +1606,7 @@ func (x *SessionExited) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionExited.ProtoReflect.Descriptor instead.
 func (*SessionExited) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{23}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SessionExited) GetExitCode() int32 {
@@ -1573,7 +1626,7 @@ type SessionTerminated struct {
 
 func (x *SessionTerminated) Reset() {
 	*x = SessionTerminated{}
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[24]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1585,7 +1638,7 @@ func (x *SessionTerminated) String() string {
 func (*SessionTerminated) ProtoMessage() {}
 
 func (x *SessionTerminated) ProtoReflect() protoreflect.Message {
-	mi := &file_q15_exec_v1_execution_proto_msgTypes[24]
+	mi := &file_q15_exec_v1_execution_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1598,7 +1651,7 @@ func (x *SessionTerminated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionTerminated.ProtoReflect.Descriptor instead.
 func (*SessionTerminated) Descriptor() ([]byte, []int) {
-	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{24}
+	return file_q15_exec_v1_execution_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SessionTerminated) GetReason() string {
@@ -1713,7 +1766,7 @@ const file_q15_exec_v1_execution_proto_rawDesc = "" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x14\n" +
 	"\x05force\x18\x02 \x01(\bR\x05force\"J\n" +
 	"\x18TerminateSessionResponse\x12.\n" +
-	"\asession\x18\x01 \x01(\v2\x14.q15.exec.v1.SessionR\asession\"\xd8\x03\n" +
+	"\asession\x18\x01 \x01(\v2\x14.q15.exec.v1.SessionR\asession\"\xaa\x04\n" +
 	"\fSessionEvent\x12\x1f\n" +
 	"\vevent_index\x18\x01 \x01(\x03R\n" +
 	"eventIndex\x12;\n" +
@@ -1726,14 +1779,16 @@ const file_q15_exec_v1_execution_proto_rawDesc = "" +
 	"\x06exited\x18\a \x01(\v2\x1a.q15.exec.v1.SessionExitedH\x00R\x06exited\x12@\n" +
 	"\n" +
 	"terminated\x18\b \x01(\v2\x1e.q15.exec.v1.SessionTerminatedH\x00R\n" +
-	"terminatedB\a\n" +
+	"terminated\x12P\n" +
+	"\x10approval_changed\x18\t \x01(\v2#.q15.exec.v1.SessionApprovalChangedH\x00R\x0fapprovalChangedB\a\n" +
 	"\x05event\"/\n" +
 	"\x0eSessionStarted\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"#\n" +
 	"\rSessionOutput\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"\x14\n" +
-	"\x12SessionStdinClosed\",\n" +
+	"\x12SessionStdinClosed\"\x18\n" +
+	"\x16SessionApprovalChanged\",\n" +
 	"\rSessionExited\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\"A\n" +
 	"\x11SessionTerminated\x12\x16\n" +
@@ -1770,7 +1825,7 @@ func file_q15_exec_v1_execution_proto_rawDescGZIP() []byte {
 }
 
 var file_q15_exec_v1_execution_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_q15_exec_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_q15_exec_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_q15_exec_v1_execution_proto_goTypes = []any{
 	(SessionState)(0),                 // 0: q15.exec.v1.SessionState
 	(*GetRuntimeInfoRequest)(nil),     // 1: q15.exec.v1.GetRuntimeInfoRequest
@@ -1796,17 +1851,18 @@ var file_q15_exec_v1_execution_proto_goTypes = []any{
 	(*SessionStarted)(nil),            // 21: q15.exec.v1.SessionStarted
 	(*SessionOutput)(nil),             // 22: q15.exec.v1.SessionOutput
 	(*SessionStdinClosed)(nil),        // 23: q15.exec.v1.SessionStdinClosed
-	(*SessionExited)(nil),             // 24: q15.exec.v1.SessionExited
-	(*SessionTerminated)(nil),         // 25: q15.exec.v1.SessionTerminated
-	(*timestamppb.Timestamp)(nil),     // 26: google.protobuf.Timestamp
+	(*SessionApprovalChanged)(nil),    // 24: q15.exec.v1.SessionApprovalChanged
+	(*SessionExited)(nil),             // 25: q15.exec.v1.SessionExited
+	(*SessionTerminated)(nil),         // 26: q15.exec.v1.SessionTerminated
+	(*timestamppb.Timestamp)(nil),     // 27: google.protobuf.Timestamp
 }
 var file_q15_exec_v1_execution_proto_depIdxs = []int32{
 	3,  // 0: q15.exec.v1.RuntimeResources.gpus:type_name -> q15.exec.v1.RuntimeGPU
 	2,  // 1: q15.exec.v1.GetRuntimeInfoResponse.capabilities:type_name -> q15.exec.v1.RuntimeCapability
 	4,  // 2: q15.exec.v1.GetRuntimeInfoResponse.resources:type_name -> q15.exec.v1.RuntimeResources
 	0,  // 3: q15.exec.v1.Session.state:type_name -> q15.exec.v1.SessionState
-	26, // 4: q15.exec.v1.Session.started_at:type_name -> google.protobuf.Timestamp
-	26, // 5: q15.exec.v1.Session.finished_at:type_name -> google.protobuf.Timestamp
+	27, // 4: q15.exec.v1.Session.started_at:type_name -> google.protobuf.Timestamp
+	27, // 5: q15.exec.v1.Session.finished_at:type_name -> google.protobuf.Timestamp
 	7,  // 6: q15.exec.v1.Session.proxy_refusals:type_name -> q15.exec.v1.ProxyRefusal
 	6,  // 7: q15.exec.v1.StartSessionResponse.session:type_name -> q15.exec.v1.Session
 	6,  // 8: q15.exec.v1.GetSessionResponse.session:type_name -> q15.exec.v1.Session
@@ -1814,32 +1870,33 @@ var file_q15_exec_v1_execution_proto_depIdxs = []int32{
 	20, // 10: q15.exec.v1.WatchSessionResponse.event:type_name -> q15.exec.v1.SessionEvent
 	6,  // 11: q15.exec.v1.WriteSessionStdinResponse.session:type_name -> q15.exec.v1.Session
 	6,  // 12: q15.exec.v1.TerminateSessionResponse.session:type_name -> q15.exec.v1.Session
-	26, // 13: q15.exec.v1.SessionEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	27, // 13: q15.exec.v1.SessionEvent.occurred_at:type_name -> google.protobuf.Timestamp
 	21, // 14: q15.exec.v1.SessionEvent.started:type_name -> q15.exec.v1.SessionStarted
 	22, // 15: q15.exec.v1.SessionEvent.stdout:type_name -> q15.exec.v1.SessionOutput
 	22, // 16: q15.exec.v1.SessionEvent.stderr:type_name -> q15.exec.v1.SessionOutput
 	23, // 17: q15.exec.v1.SessionEvent.stdin_closed:type_name -> q15.exec.v1.SessionStdinClosed
-	24, // 18: q15.exec.v1.SessionEvent.exited:type_name -> q15.exec.v1.SessionExited
-	25, // 19: q15.exec.v1.SessionEvent.terminated:type_name -> q15.exec.v1.SessionTerminated
-	1,  // 20: q15.exec.v1.ExecutionService.GetRuntimeInfo:input_type -> q15.exec.v1.GetRuntimeInfoRequest
-	8,  // 21: q15.exec.v1.ExecutionService.StartSession:input_type -> q15.exec.v1.StartSessionRequest
-	10, // 22: q15.exec.v1.ExecutionService.GetSession:input_type -> q15.exec.v1.GetSessionRequest
-	12, // 23: q15.exec.v1.ExecutionService.ListSessions:input_type -> q15.exec.v1.ListSessionsRequest
-	14, // 24: q15.exec.v1.ExecutionService.WatchSession:input_type -> q15.exec.v1.WatchSessionRequest
-	16, // 25: q15.exec.v1.ExecutionService.WriteSessionStdin:input_type -> q15.exec.v1.WriteSessionStdinRequest
-	18, // 26: q15.exec.v1.ExecutionService.TerminateSession:input_type -> q15.exec.v1.TerminateSessionRequest
-	5,  // 27: q15.exec.v1.ExecutionService.GetRuntimeInfo:output_type -> q15.exec.v1.GetRuntimeInfoResponse
-	9,  // 28: q15.exec.v1.ExecutionService.StartSession:output_type -> q15.exec.v1.StartSessionResponse
-	11, // 29: q15.exec.v1.ExecutionService.GetSession:output_type -> q15.exec.v1.GetSessionResponse
-	13, // 30: q15.exec.v1.ExecutionService.ListSessions:output_type -> q15.exec.v1.ListSessionsResponse
-	15, // 31: q15.exec.v1.ExecutionService.WatchSession:output_type -> q15.exec.v1.WatchSessionResponse
-	17, // 32: q15.exec.v1.ExecutionService.WriteSessionStdin:output_type -> q15.exec.v1.WriteSessionStdinResponse
-	19, // 33: q15.exec.v1.ExecutionService.TerminateSession:output_type -> q15.exec.v1.TerminateSessionResponse
-	27, // [27:34] is the sub-list for method output_type
-	20, // [20:27] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	25, // 18: q15.exec.v1.SessionEvent.exited:type_name -> q15.exec.v1.SessionExited
+	26, // 19: q15.exec.v1.SessionEvent.terminated:type_name -> q15.exec.v1.SessionTerminated
+	24, // 20: q15.exec.v1.SessionEvent.approval_changed:type_name -> q15.exec.v1.SessionApprovalChanged
+	1,  // 21: q15.exec.v1.ExecutionService.GetRuntimeInfo:input_type -> q15.exec.v1.GetRuntimeInfoRequest
+	8,  // 22: q15.exec.v1.ExecutionService.StartSession:input_type -> q15.exec.v1.StartSessionRequest
+	10, // 23: q15.exec.v1.ExecutionService.GetSession:input_type -> q15.exec.v1.GetSessionRequest
+	12, // 24: q15.exec.v1.ExecutionService.ListSessions:input_type -> q15.exec.v1.ListSessionsRequest
+	14, // 25: q15.exec.v1.ExecutionService.WatchSession:input_type -> q15.exec.v1.WatchSessionRequest
+	16, // 26: q15.exec.v1.ExecutionService.WriteSessionStdin:input_type -> q15.exec.v1.WriteSessionStdinRequest
+	18, // 27: q15.exec.v1.ExecutionService.TerminateSession:input_type -> q15.exec.v1.TerminateSessionRequest
+	5,  // 28: q15.exec.v1.ExecutionService.GetRuntimeInfo:output_type -> q15.exec.v1.GetRuntimeInfoResponse
+	9,  // 29: q15.exec.v1.ExecutionService.StartSession:output_type -> q15.exec.v1.StartSessionResponse
+	11, // 30: q15.exec.v1.ExecutionService.GetSession:output_type -> q15.exec.v1.GetSessionResponse
+	13, // 31: q15.exec.v1.ExecutionService.ListSessions:output_type -> q15.exec.v1.ListSessionsResponse
+	15, // 32: q15.exec.v1.ExecutionService.WatchSession:output_type -> q15.exec.v1.WatchSessionResponse
+	17, // 33: q15.exec.v1.ExecutionService.WriteSessionStdin:output_type -> q15.exec.v1.WriteSessionStdinResponse
+	19, // 34: q15.exec.v1.ExecutionService.TerminateSession:output_type -> q15.exec.v1.TerminateSessionResponse
+	28, // [28:35] is the sub-list for method output_type
+	21, // [21:28] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_q15_exec_v1_execution_proto_init() }
@@ -1854,6 +1911,7 @@ func file_q15_exec_v1_execution_proto_init() {
 		(*SessionEvent_StdinClosed)(nil),
 		(*SessionEvent_Exited)(nil),
 		(*SessionEvent_Terminated)(nil),
+		(*SessionEvent_ApprovalChanged)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1861,7 +1919,7 @@ func file_q15_exec_v1_execution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_q15_exec_v1_execution_proto_rawDesc), len(file_q15_exec_v1_execution_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

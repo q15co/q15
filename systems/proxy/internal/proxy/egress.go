@@ -261,7 +261,7 @@ func roundTripUpstream(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response
 	if state != nil && len(state.injected) != 0 {
 		resp = guardResponse(req, resp, state.injected)
 	}
-	if state != nil && state.tokens != nil && state.tokens.binding.issuer != nil {
+	if state != nil && state.tokens != nil {
 		resp = state.tokens.rewriteResponse(req, resp)
 	}
 	return resp, nil

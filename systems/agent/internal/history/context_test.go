@@ -126,7 +126,7 @@ func TestContextFitsWholeTurnsAndKeepsCurrentClock(t *testing.T) {
 	if err != nil || tokens > 5000 {
 		t.Fatalf("initial context tokens = %d, %v", tokens, err)
 	}
-	last := first[len(first)-2]
+	last := first[len(first)-1]
 	if conversation.TextValue(last) != "ok" || last.UserTemporal == nil ||
 		!last.UserTemporal.TimeLocal.Equal(clock) {
 		t.Fatalf("current acknowledgement or clock changed: %+v", last)

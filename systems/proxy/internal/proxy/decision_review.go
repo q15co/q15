@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/q15co/q15/libs/proxy-contract/policy"
-	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 )
 
 func (s *Server) reviewRequest(
@@ -73,6 +72,14 @@ func (s *Server) checkReview(
 ) *http.Response {
 	started := time.Now()
 	result, reason := s.reviewRequest(req, input, body)
+	var proposal *boundFlow
+	if x := state.tokens; x != nil && x.flow != nil &&
+		(reason == "" || reason == "decision_hold") &&
+		!s.tokenRules.permits(*x.flow) {
+		proposal = x.flow
+		reason = "decision_hold"
+		result.Risks = append(result.Risks, "new_credential_use")
+	}
 	mode := s.egress.Decision.Mode
 	attrs := []slog.Attr{
 		slog.String("mode", mode),
@@ -113,20 +120,15 @@ func (s *Server) checkReview(
 	status := http.StatusForbidden
 	message := "q15-proxy held the request for egress review.\n"
 	if reason == "decision_hold" && state.trace != "" {
-		pending := s.saveHeldRequest(req, target, input, body, result.Risks)
+		pending := s.saveHeldRequest(req, state.trace, target, input, body, result.Risks, proposal)
 		if pending != nil {
 			if s.awaitApproval(req, state, pending) {
+				if proposal != nil {
+					state.tokens.approved = true
+				}
 				state.approval = pending
 				return nil
 			}
-			s.refusals.record(
-				state.trace,
-				&proxypb.Refusal{
-					Destination: target.String(),
-					Code:        reason,
-					ApprovalId:  pending.entry.ID,
-				},
-			)
 			message = "q15-proxy did not send this request. The approval was declined or expired.\n"
 		}
 	}

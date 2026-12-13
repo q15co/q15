@@ -796,8 +796,13 @@ func TestSpawnRunInjectsSkillBodyAndUnionsTools(t *testing.T) {
 			t.Fatalf("delegated skills message missing %q:\n%s", want, delegated)
 		}
 	}
-	if msg[2].Role != conversation.UserRole {
-		t.Fatalf("task message role = %q, want %q", msg[2].Role, conversation.UserRole)
+	if msg[2].Role != conversation.SystemRole ||
+		!strings.Contains(messageText(msg[2]), "<context_window ") {
+		t.Fatal("expected runtime metadata with the leading system messages")
+	}
+	if msg[3].Role != conversation.UserRole ||
+		!strings.Contains(messageText(msg[3]), "do the thing") {
+		t.Fatal("expected the delegated task after runtime metadata")
 	}
 
 	// Tools exposed: explicit tools first (read_file), then skill-only (exec).

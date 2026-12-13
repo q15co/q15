@@ -15,8 +15,41 @@ import (
 
 	"github.com/q15co/q15/libs/proxy-contract/approval"
 	"github.com/q15co/q15/libs/proxy-contract/policy"
+	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 	"github.com/q15co/q15/libs/proxy-contract/proxytrace"
+	"golang.org/x/sys/unix"
 )
+
+func TestInterruptedApprovalPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		n       int
+		err     error
+		waiting bool
+	}{
+		{"idle", 0, nil, true},
+		{"readable or closed", 1, nil, false},
+		{"socket error", -1, unix.EBADF, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			got := tunnelWaiting(42, func(fds []unix.PollFd, timeout int) (int, error) {
+				calls++
+				if len(fds) != 1 || fds[0].Fd != 42 || fds[0].Events != unix.POLLIN ||
+					timeout != 0 {
+					t.Fatal("expected a nonblocking check of the original socket")
+				}
+				if calls < 3 {
+					return -1, unix.EINTR
+				}
+				return tc.n, tc.err
+			})
+			if calls != 3 || got != tc.waiting {
+				t.Fatalf("waiting = %t after %d polls", got, calls)
+			}
+		})
+	}
+}
 
 func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 	const trace = "aabbccddaabbccddaabbccddaabbccdd"
@@ -100,7 +133,21 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 		return waitForHold(t, srv)
 	}
 
+	updates := make(chan *proxypb.Refusal, 2)
+	t.Cleanup(srv.OpenTokenSession(trace, updates))
 	id := hold()
+	checkUpdate := func() {
+		t.Helper()
+		select {
+		case update := <-updates:
+			if update.GetApprovalId() != id || update.GetCode() != "decision_hold" {
+				t.Fatalf("unexpected approval update %v", update)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing approval update")
+		}
+	}
+	checkUpdate()
 	pending := srv.EgressApproval(t.Context(), approval.EgressRequest{Action: "list"}).Pending
 	if len(pending) != 1 || pending[0].ID != id || forwarded.Load() != 0 {
 		t.Fatalf("request was not held: %v", pending)
@@ -143,8 +190,9 @@ func TestHeldRequestApprovalSendsOriginalOnce(t *testing.T) {
 	if got := <-done; got.code != http.StatusCreated || got.version != "version-123" {
 		t.Fatalf("original call = %v", got)
 	}
-	if len(srv.TakeRefusals(trace)) != 0 {
-		t.Fatal("successful command received a stale refusal")
+	checkUpdate()
+	if got := srv.TakeRefusals(trace, false); len(got) != 1 || got[0].GetApprovalId() != id {
+		t.Fatalf("missing receipt reference after successful send: %v", got)
 	}
 	if sends.Load() != 1 || forwarded.Load() != 1 || reviews.Load() != 1 {
 		t.Fatalf(
@@ -192,10 +240,11 @@ func TestApprovalPreviewAndQueueBudget(t *testing.T) {
 	input.LocationMetadata = true
 	hold := func() *pendingRequest {
 		return s.saveHeldRequest(
-			req,
+			req, "",
 			destination{host: "example.test", port: 443},
 			input,
 			data,
+			nil,
 			nil,
 		)
 	}
@@ -248,7 +297,7 @@ func waitForHold(t *testing.T, s *Server) string {
 }
 
 func TestAbandonedApprovalCannotSend(t *testing.T) {
-	for _, scenario := range []string{"expired", "canceled", "shutdown"} {
+	for _, scenario := range []string{"expired", "canceled", "shutdown", "command_exit"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := &Server{}
 			t.Cleanup(s.approvals.close)
@@ -256,9 +305,10 @@ func TestAbandonedApprovalCannotSend(t *testing.T) {
 			defer cancel()
 			req := httptest.NewRequestWithContext(ctx, "POST", "https://example.test/", nil)
 			pending := s.saveHeldRequest(
-				req,
+				req, sessionTrace,
 				destination{host: "example.test", port: 443},
 				ReviewInput{},
+				nil,
 				nil,
 				nil,
 			)
@@ -269,6 +319,17 @@ func TestAbandonedApprovalCannotSend(t *testing.T) {
 				pending.expire()
 			case "canceled":
 				cancel()
+			case "command_exit":
+				s.TakeRefusals("abcdef0123456789abcdef0123456789", true)
+				if got := s.ApprovalOutcomes([]string{pending.entry.ID}); len(got) != 1 ||
+					got[0].Status != "pending" {
+					t.Fatalf("unrelated command affected hold: %v", got)
+				}
+				s.TakeRefusals(sessionTrace, true)
+				if got := s.ApprovalOutcomes([]string{pending.entry.ID}); len(got) != 1 ||
+					got[0].Status != "expired" {
+					t.Fatalf("terminal snapshot raced pending receipt: %v", got)
+				}
 			case "shutdown":
 				s.approvals.close()
 			}

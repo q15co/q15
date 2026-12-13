@@ -64,7 +64,8 @@ func (c *Client) post(ctx context.Context, path string, input, result any) error
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("egress approval socket returned HTTP %d", resp.StatusCode)
 	}
-	limit := int64(256 << 10)
+	// Bounded token rules can include two paths and their proposed patterns.
+	limit := int64(2 << 20)
 	if request, ok := input.(EgressRequest); ok && request.Action == "inspect" {
 		// Four 2 MiB previews in Base64, plus the escaped request metadata and text.
 		limit = 12 << 20

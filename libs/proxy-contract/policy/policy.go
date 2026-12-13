@@ -62,7 +62,6 @@ type ProxyRule struct {
 	SetHeader          map[string]string             `yaml:"set_header,omitempty"`
 	SetBasicAuth       *ProxyBasicAuth               `yaml:"set_basic_auth,omitempty"`
 	ReplacePlaceholder []ProxyPlaceholderReplacement `yaml:"replace_placeholder,omitempty"`
-	ResponseTokens     []ResponseToken               `yaml:"response_tokens,omitempty"     json:",omitempty"`
 }
 
 // ProxyBasicAuth injects an Authorization Basic header from a managed secret.
