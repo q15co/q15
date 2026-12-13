@@ -58,10 +58,12 @@ func (*GetRuntimeInfoRequest) Descriptor() ([]byte, []int) {
 }
 
 type TakeRefusalsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TraceToken    string                 `protobuf:"bytes,1,opt,name=trace_token,json=traceToken,proto3" json:"trace_token,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TraceToken string                 `protobuf:"bytes,1,opt,name=trace_token,json=traceToken,proto3" json:"trace_token,omitempty"`
+	// Expire pending requests for this trace before returning the final diagnostics.
+	CommandFinished bool `protobuf:"varint,2,opt,name=command_finished,json=commandFinished,proto3" json:"command_finished,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TakeRefusalsRequest) Reset() {
@@ -99,6 +101,13 @@ func (x *TakeRefusalsRequest) GetTraceToken() string {
 		return x.TraceToken
 	}
 	return ""
+}
+
+func (x *TakeRefusalsRequest) GetCommandFinished() bool {
+	if x != nil {
+		return x.CommandFinished
+	}
+	return false
 }
 
 type TakeRefusalsResponse struct {
@@ -365,15 +374,106 @@ func (x *GetRuntimeInfoResponse) GetCapabilities() []*RuntimeCapability {
 	return nil
 }
 
+type OpenTokenSessionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TraceToken    string                 `protobuf:"bytes,1,opt,name=trace_token,json=traceToken,proto3" json:"trace_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenTokenSessionRequest) Reset() {
+	*x = OpenTokenSessionRequest{}
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenTokenSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenTokenSessionRequest) ProtoMessage() {}
+
+func (x *OpenTokenSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenTokenSessionRequest.ProtoReflect.Descriptor instead.
+func (*OpenTokenSessionRequest) Descriptor() ([]byte, []int) {
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *OpenTokenSessionRequest) GetTraceToken() string {
+	if x != nil {
+		return x.TraceToken
+	}
+	return ""
+}
+
+// The first message acknowledges registration. Later messages identify a
+// hold that was queued or resolved. Its receipt stays on the approval socket.
+type OpenTokenSessionResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ApprovalChanged *Refusal               `protobuf:"bytes,1,opt,name=approval_changed,json=approvalChanged,proto3" json:"approval_changed,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *OpenTokenSessionResponse) Reset() {
+	*x = OpenTokenSessionResponse{}
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenTokenSessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenTokenSessionResponse) ProtoMessage() {}
+
+func (x *OpenTokenSessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_q15_proxy_v1_proxy_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenTokenSessionResponse.ProtoReflect.Descriptor instead.
+func (*OpenTokenSessionResponse) Descriptor() ([]byte, []int) {
+	return file_q15_proxy_v1_proxy_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *OpenTokenSessionResponse) GetApprovalChanged() *Refusal {
+	if x != nil {
+		return x.ApprovalChanged
+	}
+	return nil
+}
+
 var File_q15_proxy_v1_proxy_proto protoreflect.FileDescriptor
 
 const file_q15_proxy_v1_proxy_proto_rawDesc = "" +
 	"\n" +
 	"\x18q15/proxy/v1/proxy.proto\x12\fq15.proxy.v1\"\x17\n" +
-	"\x15GetRuntimeInfoRequest\"6\n" +
+	"\x15GetRuntimeInfoRequest\"a\n" +
 	"\x13TakeRefusalsRequest\x12\x1f\n" +
 	"\vtrace_token\x18\x01 \x01(\tR\n" +
-	"traceToken\"I\n" +
+	"traceToken\x12)\n" +
+	"\x10command_finished\x18\x02 \x01(\bR\x0fcommandFinished\"I\n" +
 	"\x14TakeRefusalsResponse\x121\n" +
 	"\brefusals\x18\x01 \x03(\v2\x15.q15.proxy.v1.RefusalR\brefusals\"t\n" +
 	"\aRefusal\x12 \n" +
@@ -397,10 +497,16 @@ const file_q15_proxy_v1_proxy_proto_rawDesc = "" +
 	"\fcapabilities\x18\b \x03(\v2\x1f.q15.proxy.v1.RuntimeCapabilityR\fcapabilities\x1a<\n" +
 	"\x0eEnvValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x012\xc2\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\":\n" +
+	"\x17OpenTokenSessionRequest\x12\x1f\n" +
+	"\vtrace_token\x18\x01 \x01(\tR\n" +
+	"traceToken\"\\\n" +
+	"\x18OpenTokenSessionResponse\x12@\n" +
+	"\x10approval_changed\x18\x01 \x01(\v2\x15.q15.proxy.v1.RefusalR\x0fapprovalChanged2\xa7\x02\n" +
 	"\fProxyService\x12[\n" +
 	"\x0eGetRuntimeInfo\x12#.q15.proxy.v1.GetRuntimeInfoRequest\x1a$.q15.proxy.v1.GetRuntimeInfoResponse\x12U\n" +
-	"\fTakeRefusals\x12!.q15.proxy.v1.TakeRefusalsRequest\x1a\".q15.proxy.v1.TakeRefusalsResponseB:Z8github.com/q15co/q15/libs/proxy-contract/proxypb;proxypbb\x06proto3"
+	"\fTakeRefusals\x12!.q15.proxy.v1.TakeRefusalsRequest\x1a\".q15.proxy.v1.TakeRefusalsResponse\x12c\n" +
+	"\x10OpenTokenSession\x12%.q15.proxy.v1.OpenTokenSessionRequest\x1a&.q15.proxy.v1.OpenTokenSessionResponse0\x01B:Z8github.com/q15co/q15/libs/proxy-contract/proxypb;proxypbb\x06proto3"
 
 var (
 	file_q15_proxy_v1_proxy_proto_rawDescOnce sync.Once
@@ -414,29 +520,34 @@ func file_q15_proxy_v1_proxy_proto_rawDescGZIP() []byte {
 	return file_q15_proxy_v1_proxy_proto_rawDescData
 }
 
-var file_q15_proxy_v1_proxy_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_q15_proxy_v1_proxy_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_q15_proxy_v1_proxy_proto_goTypes = []any{
-	(*GetRuntimeInfoRequest)(nil),  // 0: q15.proxy.v1.GetRuntimeInfoRequest
-	(*TakeRefusalsRequest)(nil),    // 1: q15.proxy.v1.TakeRefusalsRequest
-	(*TakeRefusalsResponse)(nil),   // 2: q15.proxy.v1.TakeRefusalsResponse
-	(*Refusal)(nil),                // 3: q15.proxy.v1.Refusal
-	(*RuntimeCapability)(nil),      // 4: q15.proxy.v1.RuntimeCapability
-	(*GetRuntimeInfoResponse)(nil), // 5: q15.proxy.v1.GetRuntimeInfoResponse
-	nil,                            // 6: q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
+	(*GetRuntimeInfoRequest)(nil),    // 0: q15.proxy.v1.GetRuntimeInfoRequest
+	(*TakeRefusalsRequest)(nil),      // 1: q15.proxy.v1.TakeRefusalsRequest
+	(*TakeRefusalsResponse)(nil),     // 2: q15.proxy.v1.TakeRefusalsResponse
+	(*Refusal)(nil),                  // 3: q15.proxy.v1.Refusal
+	(*RuntimeCapability)(nil),        // 4: q15.proxy.v1.RuntimeCapability
+	(*GetRuntimeInfoResponse)(nil),   // 5: q15.proxy.v1.GetRuntimeInfoResponse
+	(*OpenTokenSessionRequest)(nil),  // 6: q15.proxy.v1.OpenTokenSessionRequest
+	(*OpenTokenSessionResponse)(nil), // 7: q15.proxy.v1.OpenTokenSessionResponse
+	nil,                              // 8: q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
 }
 var file_q15_proxy_v1_proxy_proto_depIdxs = []int32{
 	3, // 0: q15.proxy.v1.TakeRefusalsResponse.refusals:type_name -> q15.proxy.v1.Refusal
-	6, // 1: q15.proxy.v1.GetRuntimeInfoResponse.env_values:type_name -> q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
+	8, // 1: q15.proxy.v1.GetRuntimeInfoResponse.env_values:type_name -> q15.proxy.v1.GetRuntimeInfoResponse.EnvValuesEntry
 	4, // 2: q15.proxy.v1.GetRuntimeInfoResponse.capabilities:type_name -> q15.proxy.v1.RuntimeCapability
-	0, // 3: q15.proxy.v1.ProxyService.GetRuntimeInfo:input_type -> q15.proxy.v1.GetRuntimeInfoRequest
-	1, // 4: q15.proxy.v1.ProxyService.TakeRefusals:input_type -> q15.proxy.v1.TakeRefusalsRequest
-	5, // 5: q15.proxy.v1.ProxyService.GetRuntimeInfo:output_type -> q15.proxy.v1.GetRuntimeInfoResponse
-	2, // 6: q15.proxy.v1.ProxyService.TakeRefusals:output_type -> q15.proxy.v1.TakeRefusalsResponse
-	5, // [5:7] is the sub-list for method output_type
-	3, // [3:5] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	3, // 3: q15.proxy.v1.OpenTokenSessionResponse.approval_changed:type_name -> q15.proxy.v1.Refusal
+	0, // 4: q15.proxy.v1.ProxyService.GetRuntimeInfo:input_type -> q15.proxy.v1.GetRuntimeInfoRequest
+	1, // 5: q15.proxy.v1.ProxyService.TakeRefusals:input_type -> q15.proxy.v1.TakeRefusalsRequest
+	6, // 6: q15.proxy.v1.ProxyService.OpenTokenSession:input_type -> q15.proxy.v1.OpenTokenSessionRequest
+	5, // 7: q15.proxy.v1.ProxyService.GetRuntimeInfo:output_type -> q15.proxy.v1.GetRuntimeInfoResponse
+	2, // 8: q15.proxy.v1.ProxyService.TakeRefusals:output_type -> q15.proxy.v1.TakeRefusalsResponse
+	7, // 9: q15.proxy.v1.ProxyService.OpenTokenSession:output_type -> q15.proxy.v1.OpenTokenSessionResponse
+	7, // [7:10] is the sub-list for method output_type
+	4, // [4:7] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_q15_proxy_v1_proxy_proto_init() }
@@ -450,7 +561,7 @@ func file_q15_proxy_v1_proxy_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_q15_proxy_v1_proxy_proto_rawDesc), len(file_q15_proxy_v1_proxy_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

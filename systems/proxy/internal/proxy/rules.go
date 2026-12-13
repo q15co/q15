@@ -37,6 +37,8 @@ type PlaceholderReplacement struct {
 }
 
 type compiledRule struct {
+	name               string
+	basicAlias         string
 	matchHosts         map[string]struct{}
 	matchPathPrefixes  []string
 	setHeader          map[string]compiledHeader
@@ -46,6 +48,7 @@ type compiledRule struct {
 }
 
 type compiledPlaceholderReplacement struct {
+	secretAlias           string
 	placeholder           string
 	secretValue           string
 	inHeader              bool
@@ -64,6 +67,7 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 	out := make([]compiledRule, 0, len(rules))
 	for i, rule := range rules {
 		compiled := compiledRule{
+			name:              rule.Name,
 			matchHosts:        make(map[string]struct{}, len(rule.MatchHosts)),
 			matchPathPrefixes: normalizePathPrefixes(rule.MatchPathPrefixes),
 		}
@@ -116,6 +120,7 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					secretAlias,
 				)
 			}
+			compiled.basicAlias = secretAlias
 			compiled.basicSecret = secretValue
 			compiled.setBasicAuthHeader = "Basic " + base64.StdEncoding.EncodeToString(
 				[]byte(username+":"+secretValue),
@@ -139,6 +144,7 @@ func compileRules(rules []Rule, secretValues map[string]string) ([]compiledRule,
 					)
 				}
 				compiledRepl := compiledPlaceholderReplacement{
+					secretAlias: secretAlias,
 					placeholder: strings.TrimSpace(repl.Placeholder),
 					secretValue: secretValue,
 				}

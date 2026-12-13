@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/q15co/q15/libs/proxy-contract/proxypb"
 	"google.golang.org/grpc"
@@ -14,6 +15,8 @@ import (
 func TestGRPCServerReturnsRuntimeInfo(t *testing.T) {
 	t.Parallel()
 
+	const trace = "ad3f6400ad3f6400ad3f6400ad3f6400"
+	revoked := make(chan struct{})
 	api, err := NewGRPCServer(RuntimeInfo{
 		ServiceVersion:       "test",
 		AdvertiseProxyURL:    "http://proxy:18080",
@@ -22,6 +25,13 @@ func TestGRPCServerReturnsRuntimeInfo(t *testing.T) {
 		CACertPEM:            []byte("cert"),
 		EnvValues:            map[string]string{"GH_TOKEN": "__Q15_PROXY_ENV_test__"},
 		PolicyRevision:       "rev-123",
+		OpenTokenSession: func(token string, updates chan<- *proxypb.Refusal) func() {
+			if token != trace {
+				return nil
+			}
+			updates <- &proxypb.Refusal{ApprovalId: "test-hold"}
+			return func() { close(revoked) }
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewGRPCServer() error = %v", err)
@@ -63,6 +73,30 @@ func TestGRPCServerReturnsRuntimeInfo(t *testing.T) {
 	}
 	if got := info.GetPolicyRevision(); got != "rev-123" {
 		t.Fatalf("unexpected policy revision: %q", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream, err := client.OpenTokenSession(ctx, &proxypb.OpenTokenSessionRequest{TraceToken: trace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ack, err := stream.Recv(); err != nil || ack.GetApprovalChanged() != nil {
+		t.Fatalf("registration = %v, %v", ack, err)
+	}
+	if update, err := stream.Recv(); err != nil ||
+		update.GetApprovalChanged().GetApprovalId() != "test-hold" {
+		t.Fatalf("hold notification = %v, %v", update, err)
+	}
+	select {
+	case <-revoked:
+		t.Fatal("session ended before the command")
+	default:
+	}
+	cancel()
+	select {
+	case <-revoked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("command cancellation did not revoke the token session")
 	}
 }
 

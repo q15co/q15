@@ -19,8 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	ProxyService_GetRuntimeInfo_FullMethodName = "/q15.proxy.v1.ProxyService/GetRuntimeInfo"
-	ProxyService_TakeRefusals_FullMethodName   = "/q15.proxy.v1.ProxyService/TakeRefusals"
+	ProxyService_GetRuntimeInfo_FullMethodName   = "/q15.proxy.v1.ProxyService/GetRuntimeInfo"
+	ProxyService_TakeRefusals_FullMethodName     = "/q15.proxy.v1.ProxyService/TakeRefusals"
+	ProxyService_OpenTokenSession_FullMethodName = "/q15.proxy.v1.ProxyService/OpenTokenSession"
 )
 
 // ProxyServiceClient is the client API for ProxyService service.
@@ -29,6 +30,8 @@ const (
 type ProxyServiceClient interface {
 	GetRuntimeInfo(ctx context.Context, in *GetRuntimeInfoRequest, opts ...grpc.CallOption) (*GetRuntimeInfoResponse, error)
 	TakeRefusals(ctx context.Context, in *TakeRefusalsRequest, opts ...grpc.CallOption) (*TakeRefusalsResponse, error)
+	// The first reply acknowledges registration. Closing the stream revokes the command's tokens.
+	OpenTokenSession(ctx context.Context, in *OpenTokenSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OpenTokenSessionResponse], error)
 }
 
 type proxyServiceClient struct {
@@ -59,12 +62,33 @@ func (c *proxyServiceClient) TakeRefusals(ctx context.Context, in *TakeRefusalsR
 	return out, nil
 }
 
+func (c *proxyServiceClient) OpenTokenSession(ctx context.Context, in *OpenTokenSessionRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OpenTokenSessionResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ProxyService_ServiceDesc.Streams[0], ProxyService_OpenTokenSession_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[OpenTokenSessionRequest, OpenTokenSessionResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ProxyService_OpenTokenSessionClient = grpc.ServerStreamingClient[OpenTokenSessionResponse]
+
 // ProxyServiceServer is the server API for ProxyService service.
 // All implementations must embed UnimplementedProxyServiceServer
 // for forward compatibility.
 type ProxyServiceServer interface {
 	GetRuntimeInfo(context.Context, *GetRuntimeInfoRequest) (*GetRuntimeInfoResponse, error)
 	TakeRefusals(context.Context, *TakeRefusalsRequest) (*TakeRefusalsResponse, error)
+	// The first reply acknowledges registration. Closing the stream revokes the command's tokens.
+	OpenTokenSession(*OpenTokenSessionRequest, grpc.ServerStreamingServer[OpenTokenSessionResponse]) error
 	mustEmbedUnimplementedProxyServiceServer()
 }
 
@@ -80,6 +104,9 @@ func (UnimplementedProxyServiceServer) GetRuntimeInfo(context.Context, *GetRunti
 }
 func (UnimplementedProxyServiceServer) TakeRefusals(context.Context, *TakeRefusalsRequest) (*TakeRefusalsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method TakeRefusals not implemented")
+}
+func (UnimplementedProxyServiceServer) OpenTokenSession(*OpenTokenSessionRequest, grpc.ServerStreamingServer[OpenTokenSessionResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method OpenTokenSession not implemented")
 }
 func (UnimplementedProxyServiceServer) mustEmbedUnimplementedProxyServiceServer() {}
 func (UnimplementedProxyServiceServer) testEmbeddedByValue()                      {}
@@ -138,6 +165,17 @@ func _ProxyService_TakeRefusals_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ProxyService_OpenTokenSession_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(OpenTokenSessionRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(ProxyServiceServer).OpenTokenSession(m, &grpc.GenericServerStream[OpenTokenSessionRequest, OpenTokenSessionResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ProxyService_OpenTokenSessionServer = grpc.ServerStreamingServer[OpenTokenSessionResponse]
+
 // ProxyService_ServiceDesc is the grpc.ServiceDesc for ProxyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -154,6 +192,12 @@ var ProxyService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ProxyService_TakeRefusals_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "OpenTokenSession",
+			Handler:       _ProxyService_OpenTokenSession_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "q15/proxy/v1/proxy.proto",
 }

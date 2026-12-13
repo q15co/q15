@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/q15co/q15/libs/exec-contract/execpb"
+	"github.com/q15co/q15/libs/proxy-contract/approval"
 	"github.com/q15co/q15/systems/agent/internal/agent"
 	"github.com/q15co/q15/systems/agent/internal/execution"
 )
@@ -18,6 +19,7 @@ import (
 // Exec runs one command through the configured execution service.
 type Exec struct {
 	client              execution.Service
+	getApprovalOutcomes outcomeLookup
 	floorCommands       []string
 	resourceDescription string
 }
@@ -33,6 +35,7 @@ type RuntimeInfo struct {
 func NewExec(client execution.Service, runtime RuntimeInfo) *Exec {
 	return &Exec{
 		client:              client,
+		getApprovalOutcomes: approval.NewClient(approval.SocketPath).Outcomes,
 		floorCommands:       slices.Clone(runtime.FloorCommands),
 		resourceDescription: describeRuntime(runtime),
 	}
@@ -42,17 +45,15 @@ func NewExec(client execution.Service, runtime RuntimeInfo) *Exec {
 func (e *Exec) Definition() agent.ToolDefinition {
 	definition := agent.ToolDefinition{
 		Name: "exec",
-		Description: "Run a command through the configured execution service, returning output if it finishes within the wait window or a session handle if it keeps running" +
+		Description: "Run a command. Returns output and a session handle on exit, a proxy approval change, or the wait limit" +
 			e.resourceDescription,
 		PromptGuidance: []string{
 			"Use for commands, builds, tests, formatting, git, dev servers, browser sessions, daemons, and interactive CLI workflows.",
 			"The packages array is optional; omit it or pass [] when the command only needs the runtime shell, and include nix installables only when extra tools are needed.",
-			"Set wait_seconds to how long the tool should wait; if the command is still running after that window, the tool returns Session-ID and Next-Event-Index for exec_read, exec_write, or exec_kill.",
+			"Set wait_seconds to limit the wait. If State is running, continue with exec_read using Session-ID and Next-Event-Index. Do not restart the command.",
 			"Use wait_seconds 0 to start a long-running command and return immediately.",
 			"Set keep_stdin_open true when you plan to send input later with exec_write.",
-			"Non-zero process exit codes are returned as normal tool output with Exit-Code; inspect the payload rather than treating them as tool failures.",
-			"For a proxy hold with an approval ID, tell the user to open Approvals in q15-web. Wait for the user to resolve it and use exec_read on the same session for the receipt. Approval sends the saved request once, so do not resend it.",
-			"For a destination_denied proxy refusal, report the destination and matching deny rule. Suggest narrowing or removing that rule to permit the destination. The policy permits unmatched destinations and supports deny and tunnel rules.",
+			"Check Exit-Code for command success. A nonzero exit is returned as normal tool output.",
 			"If Output-Truncated is true and you need omitted content, re-read from an earlier event cursor with a larger max_output_chars.",
 			"Long-running process output may be pipe-buffered; for Python use python -u or flush=True when you need incremental output.",
 			"If you want the model to inspect a generated image afterward, write it under a shared root like /workspace and then call load_image on that path.",
@@ -150,7 +151,7 @@ func (e *Exec) Run(ctx context.Context, arguments string) (string, error) {
 		return "", fmt.Errorf("missing required argument: command")
 	}
 	packages := normalizePackages(args.Packages)
-	waitSeconds, err := normalizeWaitSeconds(args.WaitSeconds)
+	waitSeconds, err := normalizeWaitSeconds(args.WaitSeconds, defaultExecWaitSeconds, 0)
 	if err != nil {
 		return "", err
 	}
@@ -190,70 +191,36 @@ func (e *Exec) Run(ctx context.Context, arguments string) (string, error) {
 	}()
 
 	collector := newSessionOutputCollector(maxOutputChars)
-	watched, err := watchSessionInto(
-		ctx,
-		e.client,
-		sessionID,
-		0,
-		time.Duration(waitSeconds)*time.Second,
-		collector,
-	)
+	session, watched, err := observeSession(ctx, e.client, sessionID, 0, waitSeconds, collector)
 	if err != nil {
 		return "", err
 	}
 
-	finalSession, err := e.client.GetSession(ctx, &execpb.GetSessionRequest{SessionId: sessionID})
-	if err != nil {
-		return "", fmt.Errorf("get exec session %q: %w", sessionID, err)
-	}
-	session := finalSession.GetSession()
-	if session == nil {
-		return "", fmt.Errorf("get exec session %q: response missing session", sessionID)
-	}
-
-	if watched.TimedOut && isTerminalSession(session) {
-		watched, err = watchSessionInto(
-			ctx,
-			e.client,
-			sessionID,
-			watched.NextEventIndex,
-			finalDrainTimeout,
-			collector,
-		)
-		if err != nil {
-			return "", err
-		}
-	}
-
-	timedOut := !isTerminalSession(session)
 	stderr := watched.Stderr
 	if session.GetHasExitCode() {
 		stderr = filterNixBootstrapStderr(stderr, session.GetExitCode())
 	}
-	result := formatSessionToolResult(sessionToolResult{
+	return formatSessionToolResult(sessionToolResult{
 		SessionID:          sessionID,
 		Session:            session,
+		ApprovalOutcomes:   e.getApprovalOutcomes.forSession(ctx, session),
 		IncludeTimedOut:    true,
-		TimedOut:           timedOut,
+		TimedOut:           watched.TimedOut && !isTerminalSession(session),
 		IncludeEventCursor: true,
 		NextEventIndex:     watched.NextEventIndex,
 		OutputTruncated:    watched.OutputTruncated,
 		IncludeOutput:      true,
 		Stdout:             watched.Stdout,
 		Stderr:             stderr,
-	})
-	if timedOut {
-		return result, nil
-	}
-	return result, nil
+	}), nil
 }
 
-func normalizeWaitSeconds(value *int) (int, error) {
+func normalizeWaitSeconds(value *int, fallback, minimum int) (int, error) {
 	if value == nil {
-		return defaultExecWaitSeconds, nil
+		return fallback, nil
 	}
-	if *value < 0 {
-		return 0, fmt.Errorf("wait_seconds must be >= 0")
+	if *value < minimum {
+		return 0, fmt.Errorf("wait_seconds must be >= %d", minimum)
 	}
 	if *value > maxExecWaitSeconds {
 		return 0, fmt.Errorf("wait_seconds must be <= %d", maxExecWaitSeconds)

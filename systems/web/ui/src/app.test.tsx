@@ -7,6 +7,7 @@ import type { EgressRequest } from "./generated/protocol";
 
 import { App } from "./app";
 import { ChatStore } from "./application/chat-store";
+import { CredentialRules } from "./components/credential-rules";
 import { EgressApproval } from "./components/egress-approval";
 import { MotionProvider } from "./components/ui/motion";
 import { useMotionPreference } from "./components/ui/motion-preference";
@@ -70,6 +71,131 @@ function MotionReadout() {
 }
 
 describe("app lifecycle and interaction", () => {
+  it("authorizes temporary credential flows by ID and manages missed and saved rules", async () => {
+    const { store, transport } = setup();
+    const egress = vi.fn<(request: EgressRequest, ref: string) => void>();
+    transport.egress = egress;
+    render(
+      <MotionProvider>
+        <App store={store} />
+      </MotionProvider>,
+    );
+    await waitFor(() => expect(store.getSnapshot().loadingHistory).toBe(false));
+    const emit = (payload: unknown) => {
+      const ref = required(egress.mock.lastCall)[1];
+      act(() => store.consume(parseFrame(JSON.stringify(frame("egress.result", payload, ref)))));
+    };
+    const source = {
+      host: "api.example.com:443",
+      method: "POST",
+      path: "/session",
+      field: "result.jwt",
+    };
+    const destination = {
+      host: "assets.example.com:443",
+      method: "PUT",
+      path: "/uploads/0123456789abcdef",
+    };
+    const flow = { source, destination, with_credential: false };
+    const pattern = { ...flow, destination: { ...destination, path: "/uploads/{hex:16}" } };
+    const rule = { id: "rule-id", created_at: "2026-03-14T11:00:00Z", flow, pattern };
+    const entry = {
+      id: rule.id,
+      method: "PUT",
+      destination: destination.host,
+      risks: ["new_credential_use"],
+      expires_at: rule.created_at,
+    };
+    const details = {
+      entry,
+      rule,
+      url: "https://assets.example.com/uploads/0123456789abcdef",
+      headers: [],
+      body: "",
+    };
+    const check = (action: string) =>
+      expect(egress).toHaveBeenLastCalledWith({ action, id: rule.id }, expect.any(String));
+    click("Approvals");
+    for (const [button, action] of [
+      ["Allow once", "approve"],
+      ["Deny", "deny"],
+      ["Allow and remember", "remember"],
+    ] as const) {
+      emit({ status: "details", details });
+      expect(screen.getByText(/Different host/u)).toBeDefined();
+      click(button);
+      check(action);
+    }
+    emit({ status: "details", details });
+    fireEvent.click(screen.getByRole("checkbox"));
+    click("Allow and remember");
+    check("remember_pattern");
+    emit({ status: "rule_error" });
+    expect(screen.getByText(/Could not save this rule/u)).toBeDefined();
+    click("Rules");
+    expect(egress).toHaveBeenLastCalledWith({ action: "rules" }, expect.any(String));
+    const missed = { status: "rules", suggestions: [{ ...rule, expires_at: entry.expires_at }] };
+    emit(missed);
+    click("Dismiss");
+    check("dismiss_rule");
+    emit(missed);
+    click("Save for future requests");
+    check("save_rule");
+    emit(missed);
+    fireEvent.click(screen.getByRole("checkbox"));
+    click("Save for future requests");
+    check("save_pattern");
+    const saved = {
+      ...rule,
+      flow: {
+        source,
+        destination: { ...destination, host: source.host, part: "metadata", field: "assets.jwt" },
+        with_credential: true,
+      },
+    };
+    emit({ status: "rules", rules: [saved] });
+    expect(screen.getByText("metadata")).toBeDefined();
+    expect(screen.getByText("assets.jwt")).toBeDefined();
+    click("Revoke");
+    check("revoke_rule");
+    emit({ status: "rules" });
+    expect(screen.getByText(/No saved rules/u)).toBeDefined();
+    for (const status of ["disabled", "expired", "rule_error"]) {
+      click("Refresh");
+      emit({ status });
+      expect(screen.queryByText(/No saved rules/u)).toBeNull();
+    }
+  });
+
+  it("keeps the selected scope on a refreshed suggestion and resets it for a new ID", () => {
+    const source = {
+      host: "api.example.com:443",
+      method: "POST",
+      field: "result.jwt",
+      path: "/sessions/1234567890abcdef",
+    };
+    const destination = { host: source.host, method: "POST", path: "/finish" };
+    const flow = { source, destination, with_credential: false };
+    const pattern = { ...flow, source: { ...source, path: "/sessions/{hex:16}" } };
+    const rule = { id: "suggestion", created_at: "2026-03-14T11:00:00Z", flow, pattern };
+    const rules = [{ ...rule, id: "saved" }];
+    const submit = vi.fn<(request: EgressRequest) => void>();
+    const view = (id: string) => (
+      <CredentialRules
+        result={{ status: "rules", rules, suggestions: [{ ...rule, id }] }}
+        submit={submit}
+      />
+    );
+    const { rerender } = render(view("one"));
+    fireEvent.click(screen.getByRole("checkbox"));
+    rerender(view("one"));
+    expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
+    rerender(view("two"));
+    expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+    click("Save for future requests");
+    expect(submit).toHaveBeenLastCalledWith({ action: "save_rule", id: "two" });
+  });
+
   it("inspects and resolves a held request outside chat", async () => {
     const { store, transport, events } = setup();
     const egress = vi.fn<(request: EgressRequest, ref: string) => void>();
@@ -125,6 +251,7 @@ describe("app lifecycle and interaction", () => {
     emit({ status: "details", details });
     expect(screen.getByText(/Synthetic private note/u)).toBeDefined();
     expect(screen.getByText(/Only part of this body/u)).toBeDefined();
+    expect(screen.getByText(/Approval resumes the original request/u)).toBeDefined();
     expect(screen.getByText(/location metadata/u)).toBeDefined();
     expect(screen.getByAltText("Review preview 1").getAttribute("src")).toBe(
       "data:image/png;base64,iVBORw0KGgo=",

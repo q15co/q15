@@ -101,6 +101,7 @@ func Serve(ctx context.Context, cfg Settings) error {
 		DefaultEnv:        proxyProfile.Env,
 		Executor:          cfg.Executor,
 		TakeProxyRefusals: proxyProfile.TakeRefusals,
+		OpenTokenSession:  proxyProfile.OpenTokenSession,
 	})
 	if err != nil {
 		return err

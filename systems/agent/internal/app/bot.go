@@ -40,14 +40,13 @@ import (
 // runtimeEnvironmentInfo is the resolved view of the q15-exec runtime that the
 // prompt and wiring consume.
 type runtimeEnvironmentInfo struct {
-	WorkspaceDir        string
-	MemoryDir           string
-	MediaDir            string
-	SkillsDir           string
-	ExecutorType        string
-	ProxyEnabled        bool
-	ProxyPolicyRevision string
-	Exec                tools.ExecRuntimeInfo
+	WorkspaceDir string
+	MemoryDir    string
+	MediaDir     string
+	SkillsDir    string
+	ExecutorType string
+	ProxyEnabled bool
+	Exec         tools.ExecRuntimeInfo
 }
 
 // runBot is the composition root: it builds the selection store, model adapter,
@@ -631,14 +630,13 @@ func resolveRuntimeEnvironment(
 		}
 	}
 	return runtimeEnvironmentInfo{
-		WorkspaceDir:        workspaceDir,
-		MemoryDir:           memoryDir,
-		MediaDir:            mediaDir,
-		SkillsDir:           skillsDir,
-		ExecutorType:        executorType,
-		ProxyEnabled:        info.GetProxyEnabled(),
-		ProxyPolicyRevision: strings.TrimSpace(info.GetProxyPolicyRevision()),
-		Exec:                execRuntime,
+		WorkspaceDir: workspaceDir,
+		MemoryDir:    memoryDir,
+		MediaDir:     mediaDir,
+		SkillsDir:    skillsDir,
+		ExecutorType: executorType,
+		ProxyEnabled: info.GetProxyEnabled(),
+		Exec:         execRuntime,
 	}, nil
 }
 

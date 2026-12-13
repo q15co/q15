@@ -151,7 +151,7 @@ func TestReviewPreservesClientHeaders(t *testing.T) {
 			want.Del("Keep-Alive")
 			want.Del("Te")
 			want.Del("Proxy-Authorization")
-			input := (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+			input := (reviewBuilder{scanner: bodyScanner{maxBodyBytes: defaultMaxBodyBytes}}).buildDecisionInput(
 				req,
 				target,
 				nil,

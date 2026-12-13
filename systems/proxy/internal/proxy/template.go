@@ -9,6 +9,7 @@ import (
 var secretTemplateRE = regexp.MustCompile(`\{\{\s*secret\.([a-z0-9_-]+)\s*\}\}`)
 
 type compiledHeader struct {
+	aliases []string
 	value   string
 	secrets []string
 }
@@ -20,7 +21,7 @@ func compileHeader(raw string, secretValues map[string]string) (compiledHeader, 
 	}
 
 	var value strings.Builder
-	var secrets []string
+	var secrets, aliases []string
 	start := 0
 	for _, match := range matches {
 		alias := raw[match[2]:match[3]]
@@ -30,9 +31,10 @@ func compileHeader(raw string, secretValues map[string]string) (compiledHeader, 
 		}
 		value.WriteString(raw[start:match[0]])
 		value.WriteString(secret)
+		aliases = append(aliases, alias)
 		secrets = append(secrets, secret)
 		start = match[1]
 	}
 	value.WriteString(raw[start:])
-	return compiledHeader{value: value.String(), secrets: secrets}, nil
+	return compiledHeader{value: value.String(), secrets: secrets, aliases: aliases}, nil
 }

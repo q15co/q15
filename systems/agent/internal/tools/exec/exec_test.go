@@ -24,6 +24,7 @@ type fakeExecClient struct {
 	watchEvents     []*execpb.WatchSessionResponse
 	watchErr        error
 	watchRecvErr    error
+	watchDeadline   time.Time
 	startReq        *execpb.StartSessionRequest
 	listReq         *execpb.ListSessionsRequest
 	watchReq        *execpb.WatchSessionRequest
@@ -86,10 +87,15 @@ func (f *fakeExecClient) WatchSession(
 	req *execpb.WatchSessionRequest,
 ) (execution.WatchStream, error) {
 	f.watchReq = req
+	f.watchDeadline, _ = ctx.Deadline()
 	if f.watchErr != nil {
 		return nil, f.watchErr
 	}
-	return &fakeWatchStream{ctx: ctx, events: f.watchEvents, recvErr: f.watchRecvErr}, nil
+	events := f.watchEvents
+	for req.GetAfterEventIndex() > 0 && len(events) > 0 && events[0].GetEvent().GetEventIndex() <= req.GetAfterEventIndex() {
+		events = events[1:]
+	}
+	return &fakeWatchStream{ctx: ctx, events: events, recvErr: f.watchRecvErr}, nil
 }
 
 func (f *fakeExecClient) WriteSessionStdin(
@@ -836,6 +842,104 @@ func TestExecListRunHandlesNoSessions(t *testing.T) {
 	}
 }
 
+func approvalEvent(index int64) *execpb.WatchSessionResponse {
+	return eventResponse(&execpb.SessionEvent{
+		EventIndex: index, Event: &execpb.SessionEvent_ApprovalChanged{ApprovalChanged: &execpb.SessionApprovalChanged{}},
+	})
+}
+
+func TestExecAndReadObserveApprovalOnOriginalSession(t *testing.T) {
+	const id = "private-receipt-id"
+	session := &execpb.Session{
+		SessionId: "sess-1", State: execpb.SessionState_SESSION_STATE_RUNNING,
+		ProxyRefusals: []*execpb.ProxyRefusal{
+			{Destination: "example.test:443", Code: "decision_hold", ApprovalId: id},
+		},
+	}
+	client := &fakeExecClient{
+		getResp: &execpb.GetSessionResponse{Session: session},
+		watchEvents: []*execpb.WatchSessionResponse{
+			eventResponse(stdoutEvent(1, "before")),
+			approvalEvent(2),
+			approvalEvent(3),
+		},
+		watchRecvErr: errors.New("should return on change"),
+	}
+	exec := NewExec(client, RuntimeInfo{})
+	read := NewRead(client)
+	outcome := approval.Outcome{ID: id, Status: "pending"}
+	lookup := func(_ context.Context, ids []string) ([]approval.Outcome, error) {
+		if !slices.Equal(ids, []string{id}) {
+			t.Fatalf("unexpected IDs: %v", ids)
+		}
+		return []approval.Outcome{outcome}, nil
+	}
+	exec.getApprovalOutcomes, read.getApprovalOutcomes = lookup, lookup
+	out, err := exec.Run(t.Context(), `{"command":"upload"}`)
+	if err != nil || strings.Contains(out, id) {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for _, want := range []string{"before", "pending in q15-web Approvals", "exec_read", "after_event_index=2", "wait_seconds=90", "Timed-Out: false", "Do not resend"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q: %s", want, out)
+		}
+	}
+	started := client.startReq
+	outcome.Status, outcome.UpstreamStatus = "sent", 201
+	out, err = read.Run(
+		t.Context(),
+		`{"session_id":"sess-1","after_event_index":2,"wait_seconds":90}`,
+	)
+	if err != nil || !strings.Contains(out, "HTTP 201") ||
+		!strings.Contains(out, "Still-Running: true") ||
+		!strings.Contains(out, "Next-Event-Index: 3") ||
+		client.startReq != started ||
+		time.Until(client.watchDeadline) < 85*time.Second ||
+		strings.Contains(out, id) ||
+		strings.Contains(out, "before") ||
+		strings.Contains(out, "pending") {
+		t.Fatalf("read returned %q, err=%v", out, err)
+	}
+	for _, args := range []string{`{"session_id":"sess-1","wait_seconds":0}`, `{"session_id":"sess-1","wait_seconds":301}`} {
+		if _, err := read.Run(t.Context(), args); err == nil {
+			t.Errorf("accepted %s", args)
+		}
+	}
+}
+
+func TestExecDrainsOutputWhenApprovalRacesExit(t *testing.T) {
+	client := &fakeExecClient{
+		getResp: &execpb.GetSessionResponse{Session: &execpb.Session{
+			SessionId: "sess-1", State: execpb.SessionState_SESSION_STATE_EXITED, NextEventIndex: 6,
+			ProxyRefusals: []*execpb.ProxyRefusal{
+				{ApprovalId: "hidden-id", Destination: "example.test:443"},
+			},
+		}},
+		watchEvents: []*execpb.WatchSessionResponse{
+			eventResponse(stdoutEvent(1, "before")),
+			approvalEvent(2),
+			approvalEvent(3),
+			eventResponse(stdoutEvent(4, "after")),
+			eventResponse(
+				&execpb.SessionEvent{
+					EventIndex: 5,
+					Event:      &execpb.SessionEvent_Exited{Exited: &execpb.SessionExited{}},
+				},
+			),
+		},
+	}
+	tool := NewExec(client, RuntimeInfo{})
+	tool.getApprovalOutcomes = func(context.Context, []string) ([]approval.Outcome, error) { return nil, errors.New("private error") }
+	out, err := tool.Run(t.Context(), `{"command":"test"}`)
+	if err != nil || !strings.Contains(out, "beforeafter") ||
+		!strings.Contains(out, "Next-Event-Index: 5") ||
+		!strings.Contains(out, "receipt unavailable") ||
+		strings.Contains(out, "hidden-id") ||
+		strings.Contains(out, "private error") {
+		t.Fatalf("drain = %q, err=%v", out, err)
+	}
+}
+
 func TestExecReadReportsApprovalReceiptForFinishedSession(t *testing.T) {
 	const id = "reported-hold"
 	client := &fakeExecClient{
@@ -861,14 +965,14 @@ func TestExecReadReportsApprovalReceiptForFinishedSession(t *testing.T) {
 			t.Fatalf("approval lookup IDs = %v", ids)
 		}
 		if lookups == 1 {
-			return []approval.Outcome{{ID: id, Status: "pending"}}, nil
+			return []approval.Outcome{{ID: id, Status: "sending"}}, nil
 		}
 		return []approval.Outcome{{ID: id, Status: "sent", UpstreamStatus: 201}}, nil
 	}
-	for _, want := range []string{"The user can review it under Approvals", "The destination returned HTTP 201"} {
+	for _, want := range []string{"awaiting the destination", "approved and sent, HTTP 201"} {
 		out, err := tool.Run(t.Context(), `{"session_id":"sess-42","after_event_index":2}`)
 		if err != nil || !strings.Contains(out, want) || !strings.Contains(out, "test-deny") ||
-			!strings.Contains(out, id) ||
+			strings.Contains(out, id) ||
 			client.startReq != nil {
 			t.Fatalf("read result = %q, err = %v, want %q without a new command", out, err, want)
 		}

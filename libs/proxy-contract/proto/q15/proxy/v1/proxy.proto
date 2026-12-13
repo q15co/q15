@@ -7,12 +7,16 @@ option go_package = "github.com/q15co/q15/libs/proxy-contract/proxypb;proxypb";
 service ProxyService {
   rpc GetRuntimeInfo(GetRuntimeInfoRequest) returns (GetRuntimeInfoResponse);
   rpc TakeRefusals(TakeRefusalsRequest) returns (TakeRefusalsResponse);
+  // The first reply acknowledges registration. Closing the stream revokes the command's tokens.
+  rpc OpenTokenSession(OpenTokenSessionRequest) returns (stream OpenTokenSessionResponse);
 }
 
 message GetRuntimeInfoRequest {}
 
 message TakeRefusalsRequest {
   string trace_token = 1;
+  // Expire pending requests for this trace before returning the final diagnostics.
+  bool command_finished = 2;
 }
 
 message TakeRefusalsResponse {
@@ -40,4 +44,14 @@ message GetRuntimeInfoResponse {
   map<string, string> env_values = 6;
   string policy_revision = 7;
   repeated RuntimeCapability capabilities = 8;
+}
+
+message OpenTokenSessionRequest {
+  string trace_token = 1;
+}
+
+// The first message acknowledges registration. Later messages identify a
+// hold that was queued or resolved. Its receipt stays on the approval socket.
+message OpenTokenSessionResponse {
+  Refusal approval_changed = 1;
 }

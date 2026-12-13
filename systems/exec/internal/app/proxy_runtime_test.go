@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/q15co/q15/libs/proxy-contract/proxypb"
+	"github.com/q15co/q15/libs/proxy-contract/proxytrace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -19,7 +20,23 @@ import (
 
 type testProxyInfoServer struct {
 	proxypb.UnimplementedProxyServiceServer
-	info *proxypb.GetRuntimeInfoResponse
+	info   *proxypb.GetRuntimeInfoResponse
+	closed chan struct{}
+}
+
+func (s testProxyInfoServer) OpenTokenSession(
+	_ *proxypb.OpenTokenSessionRequest,
+	stream grpc.ServerStreamingServer[proxypb.OpenTokenSessionResponse],
+) error {
+	if err := stream.Send(&proxypb.OpenTokenSessionResponse{}); err != nil {
+		return err
+	}
+	if err := stream.Send(&proxypb.OpenTokenSessionResponse{ApprovalChanged: &proxypb.Refusal{ApprovalId: "test-hold"}}); err != nil {
+		return err
+	}
+	<-stream.Context().Done()
+	close(s.closed)
+	return nil
 }
 
 func (s testProxyInfoServer) GetRuntimeInfo(
@@ -43,8 +60,14 @@ func TestBootstrapProxyRuntimeSucceeds(t *testing.T) {
 		t.Fatalf("net.Listen() error = %v", err)
 	}
 	server := grpc.NewServer()
+	closed := make(chan struct{})
 	proxypb.RegisterProxyServiceServer(server, testProxyInfoServer{
+		closed: closed,
 		info: &proxypb.GetRuntimeInfoResponse{
+			Capabilities: []*proxypb.RuntimeCapability{
+				{Name: proxytrace.Capability, Enabled: true},
+				{Name: proxytrace.TokenSessions, Enabled: true},
+			},
 			ServiceVersion:       "test",
 			AdvertiseProxyUrl:    "http://proxy:8080",
 			NoProxy:              "localhost,127.0.0.1",
@@ -67,6 +90,34 @@ func TestBootstrapProxyRuntimeSucceeds(t *testing.T) {
 		t.Fatalf("bootstrapProxyRuntime() error = %v", err)
 	}
 	defer cleanup()
+	if profile.OpenTokenSession == nil || profile.TakeRefusals == nil {
+		t.Fatal("missing proxy capabilities")
+	}
+	startCtx, finishStart := context.WithCancel(t.Context())
+	updates, revoke, err := profile.OpenTokenSession(startCtx, "ad3f6400ad3f6400ad3f6400ad3f6400")
+	finishStart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+		t.Fatal("command lifetime tied to launch RPC")
+	default:
+	}
+	select {
+	case update := <-updates:
+		if update.GetApprovalId() != "test-hold" {
+			t.Fatalf("approval change = %v", update)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing hold notification")
+	}
+	revoke()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("session not revoked")
+	}
 
 	if !profile.Enabled {
 		t.Fatalf("expected proxy profile to be enabled")

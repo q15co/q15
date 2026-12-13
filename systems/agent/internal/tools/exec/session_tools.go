@@ -19,16 +19,16 @@ import (
 )
 
 const (
-	defaultExecWaitSeconds  = 30
-	maxExecWaitSeconds      = 300
-	defaultMaxOutputChars   = 20000
-	maxOutputCharsLimit     = 200000
-	defaultListLimit        = 100
-	maxListLimit            = 500
-	defaultCommandChars     = 200
-	maxCommandCharsLimit    = 5000
-	readSessionWatchTimeout = time.Second
-	finalDrainTimeout       = 100 * time.Millisecond
+	defaultExecWaitSeconds = 30
+	maxExecWaitSeconds     = 300
+	defaultMaxOutputChars  = 20000
+	maxOutputCharsLimit    = 200000
+	defaultListLimit       = 100
+	maxListLimit           = 500
+	defaultCommandChars    = 200
+	maxCommandCharsLimit   = 5000
+	defaultReadWaitSeconds = 1
+	finalDrainTimeout      = 100 * time.Millisecond
 )
 
 // List enumerates tracked exec sessions.
@@ -134,7 +134,7 @@ func (l *List) Run(ctx context.Context, arguments string) (string, error) {
 // Read polls output and state from an existing exec session.
 type Read struct {
 	client              execution.Service
-	getApprovalOutcomes func(context.Context, []string) ([]approval.Outcome, error)
+	getApprovalOutcomes outcomeLookup
 }
 
 // NewRead constructs an exec_read tool backed by the provided session client.
@@ -149,12 +149,10 @@ func NewRead(client execution.Service) *Read {
 func (r *Read) Definition() agent.ToolDefinition {
 	return agent.ToolDefinition{
 		Name:        "exec_read",
-		Description: "Read output, state, and egress approval outcomes from an existing exec session",
+		Description: "Read session output and wait for an approval change or exit without rerunning the command",
 		PromptGuidance: []string{
-			"Use to poll output from running sessions returned by exec.",
-			"After the user resolves a proxy hold, read the original session for the delivery receipt. The receipt may include the upstream HTTP status. Reading it does not rerun the command.",
-			"Pass the previous Next-Event-Index value as after_event_index to avoid rereading old output.",
-			"Call again when the session is still running and you need more output.",
+			"Pass Next-Event-Index as after_event_index to read only new events.",
+			"Use wait_seconds for longer waits instead of running sleep or polling rapidly. A proxy receipt describes one request. Check the command's exit separately.",
 			"Use streams to read stdout, stderr, or both when one stream is too noisy.",
 			"If Output-Truncated is true and you need omitted content, re-read from an earlier event cursor with a larger max_output_chars.",
 			"Long-running process output may be pipe-buffered; for Python use python -u or flush=True when you need incremental output.",
@@ -164,6 +162,12 @@ func (r *Read) Definition() agent.ToolDefinition {
 			"properties": map[string]any{
 				"session_id": map[string]string{
 					"type": "string",
+				},
+				"wait_seconds": map[string]any{
+					"type":    "integer",
+					"minimum": 1,
+					"maximum": maxExecWaitSeconds,
+					"default": defaultReadWaitSeconds,
 				},
 				"after_event_index": map[string]any{
 					"type":    "integer",
@@ -196,6 +200,7 @@ func (r *Read) Run(ctx context.Context, arguments string) (string, error) {
 	var args struct {
 		SessionID       string `json:"session_id"`
 		AfterEventIndex int64  `json:"after_event_index"`
+		WaitSeconds     *int   `json:"wait_seconds"`
 		MaxOutputChars  *int   `json:"max_output_chars"`
 		Streams         string `json:"streams"`
 	}
@@ -208,6 +213,10 @@ func (r *Read) Run(ctx context.Context, arguments string) (string, error) {
 	}
 	if args.AfterEventIndex < 0 {
 		return "", fmt.Errorf("after_event_index must be >= 0")
+	}
+	waitSeconds, err := normalizeWaitSeconds(args.WaitSeconds, defaultReadWaitSeconds, 1)
+	if err != nil {
+		return "", err
 	}
 	maxOutputChars, err := normalizeMaxOutputChars(args.MaxOutputChars)
 	if err != nil {
@@ -226,28 +235,24 @@ func (r *Read) Run(ctx context.Context, arguments string) (string, error) {
 		streams.includeStdout(),
 		streams.includeStderr(),
 	)
-	watched, err := watchSessionInto(
+	session, watched, err := observeSession(
 		ctx,
 		r.client,
 		sessionID,
 		args.AfterEventIndex,
-		readSessionWatchTimeout,
+		waitSeconds,
 		collector,
 	)
 	if err != nil {
 		return "", err
 	}
-	snapshot, err := r.client.GetSession(ctx, &execpb.GetSessionRequest{SessionId: sessionID})
-	if err != nil {
-		return "", fmt.Errorf("get exec session %q: %w", sessionID, err)
-	}
 
 	return formatSessionToolResult(sessionToolResult{
 		SessionID:           sessionID,
-		Session:             snapshot.GetSession(),
-		ApprovalOutcomes:    r.approvalOutcomes(ctx, snapshot.GetSession()),
+		Session:             session,
+		ApprovalOutcomes:    r.getApprovalOutcomes.forSession(ctx, session),
 		IncludeStillRunning: true,
-		StillRunning:        !isTerminalSession(snapshot.GetSession()),
+		StillRunning:        !isTerminalSession(session),
 		IncludeEventCursor:  true,
 		NextEventIndex:      watched.NextEventIndex,
 		OutputTruncated:     watched.OutputTruncated,
@@ -426,6 +431,51 @@ type watchSessionResult struct {
 	OutputTruncated bool
 }
 
+func observeSession(
+	ctx context.Context,
+	client execution.Service,
+	sessionID string,
+	after int64,
+	waitSeconds int,
+	collector *sessionOutputCollector,
+) (*execpb.Session, watchSessionResult, error) {
+	watched, err := watchSessionInto(
+		ctx,
+		client,
+		sessionID,
+		after,
+		time.Duration(waitSeconds)*time.Second,
+		collector,
+		false,
+	)
+	if err != nil {
+		return nil, watched, err
+	}
+	response, err := client.GetSession(ctx, &execpb.GetSessionRequest{SessionId: sessionID})
+	if err != nil {
+		return nil, watched, fmt.Errorf("get exec session %q: %w", sessionID, err)
+	}
+	session := response.GetSession()
+	if session == nil {
+		return nil, watched, fmt.Errorf("get exec session %q: response missing session", sessionID)
+	}
+	// A receipt or timeout can race the last output and exit. Drain past
+	// any remaining approval events before returning a terminal snapshot.
+	if isTerminalSession(session) &&
+		(watched.TimedOut || session.GetNextEventIndex()-1 > watched.NextEventIndex) {
+		watched, err = watchSessionInto(
+			ctx,
+			client,
+			sessionID,
+			watched.NextEventIndex,
+			finalDrainTimeout,
+			collector,
+			true,
+		)
+	}
+	return session, watched, err
+}
+
 func watchSessionInto(
 	ctx context.Context,
 	client execution.Service,
@@ -433,6 +483,7 @@ func watchSessionInto(
 	afterEventIndex int64,
 	timeout time.Duration,
 	collector *sessionOutputCollector,
+	draining bool,
 ) (watchSessionResult, error) {
 	if timeout <= 0 {
 		return collector.result(afterEventIndex, true), nil
@@ -477,7 +528,7 @@ func watchSessionInto(
 		if chunk := event.GetStderr(); chunk != nil {
 			collector.write(chunk.GetData(), false)
 		}
-		if isSessionTerminalEvent(event) {
+		if isSessionTerminalEvent(event) || (!draining && event.GetApprovalChanged() != nil) {
 			return collector.result(result.NextEventIndex, false), nil
 		}
 	}
@@ -924,9 +975,15 @@ func formatSessionToolResult(result sessionToolResult) string {
 		if reason := strings.TrimSpace(session.GetTerminationReason()); reason != "" {
 			lines = append(lines, "Termination-Reason: "+reason)
 		}
+		pending := false
 		for _, refusal := range session.GetProxyRefusals() {
 			if id := refusal.GetApprovalId(); id != "" {
-				lines = append(lines, formatApprovalOutcome(refusal, result.ApprovalOutcomes))
+				if !result.IncludeEventCursor {
+					continue
+				}
+				outcome := result.ApprovalOutcomes[id]
+				pending = pending || outcome.Status == "pending"
+				lines = append(lines, formatApprovalOutcome(refusal.GetDestination(), outcome))
 				continue
 			}
 			lines = append(lines, fmt.Sprintf(
@@ -936,6 +993,15 @@ func formatSessionToolResult(result sessionToolResult) string {
 				singleLine(refusal.GetDestination()),
 				singleLine(refusal.GetRule()),
 			))
+		}
+		if pending && !isTerminalSession(session) {
+			lines = append(
+				lines,
+				fmt.Sprintf(
+					"Tell the user once to review Approvals. Approval resumes the original request. Use exec_read on this session with after_event_index=%d and wait_seconds=90. Do not resend.",
+					result.NextEventIndex,
+				),
+			)
 		}
 	}
 	if result.IncludeEventCursor {

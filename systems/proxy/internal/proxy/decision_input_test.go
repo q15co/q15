@@ -82,7 +82,7 @@ func decisionInputFixtures() []decisionInputFixture {
 func (fixture decisionInputFixture) input() ReviewInput {
 	req := httptest.NewRequest(fixture.method, fixture.url, nil)
 	req.Header.Set("Content-Type", fixture.mediaType)
-	return (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+	return (reviewBuilder{scanner: bodyScanner{maxBodyBytes: defaultMaxBodyBytes}}).buildDecisionInput(
 		req,
 		destination{host: req.URL.Hostname(), port: 443},
 		[]byte(fixture.body),
@@ -113,7 +113,7 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	var compressed bytes.Buffer
 	writeScanFixture(t, gzip.NewWriter(&compressed), []byte("text from the gzip body"))
 	req.Header.Set("Content-Encoding", "gzip")
-	input := (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+	input := (reviewBuilder{scanner: bodyScanner{maxBodyBytes: defaultMaxBodyBytes}}).buildDecisionInput(
 		req,
 		target,
 		compressed.Bytes(),
@@ -126,7 +126,7 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	req.Header.Del("Content-Encoding")
 	req.URL.Path = "/" + strings.Repeat("a", maxDecisionURLBytes)
 	req.URL.RawQuery = "name=%FF"
-	input = (bodyScanner{maxBodyBytes: defaultMaxBodyBytes}).buildDecisionInput(
+	input = (reviewBuilder{scanner: bodyScanner{maxBodyBytes: defaultMaxBodyBytes}}).buildDecisionInput(
 		req,
 		target,
 		[]byte{0x00, 0xFF},
@@ -148,7 +148,7 @@ func TestDecisionInputTracksOmissionsAndDecodesBody(t *testing.T) {
 	)
 	req = httptest.NewRequest(http.MethodPost, "https://example.test/", nil)
 	req.Header.Set("Content-Encoding", "gzip")
-	input = (bodyScanner{maxBodyBytes: maxReviewTextBytes}).buildDecisionInput(
+	input = (reviewBuilder{scanner: bodyScanner{maxBodyBytes: maxReviewTextBytes}}).buildDecisionInput(
 		req,
 		target,
 		expanded.Bytes(),

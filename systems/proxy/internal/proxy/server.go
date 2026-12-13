@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +42,9 @@ type Server struct {
 	stopErr  error
 
 	compiledRules []compiledRule
+	reviewSecrets [][]byte
+	tokens        tokenVault
+	tokenRules    *tokenRules
 	mitmAction    *goproxy.ConnectAction
 	egress        policy.Egress
 	bodyScanner   bodyScanner
@@ -51,6 +56,10 @@ type Server struct {
 
 // Start launches the proxy and shuts it down when ctx is canceled.
 func Start(ctx context.Context, cfg Config) (*Server, error) {
+	return start(ctx, cfg, nil)
+}
+
+func start(ctx context.Context, cfg Config, roots *x509.CertPool) (*Server, error) {
 	listenAddr := strings.TrimSpace(cfg.ListenAddr)
 	if listenAddr == "" {
 		listenAddr = defaultListenAddr
@@ -76,6 +85,10 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("compile proxy rules: %w", err)
 	}
 
+	var tokenRules tokenRules
+	if err := tokenRules.load(cfg.StateDir); err != nil {
+		return nil, fmt.Errorf("load credential rules: %w", err)
+	}
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("listen egress proxy on %q: %w", listenAddr, err)
@@ -83,8 +96,12 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 
 	proxy := goproxy.NewProxyHttpServer()
 	proxy.Logger = log.New(io.Discard, "", 0)
-	proxy.Tr.Proxy = nil
-	proxy.Tr.DialContext = dialUpstream
+	// goproxy's default upstream transport skips certificate verification.
+	// Credentials and response provenance both require a verified peer.
+	proxy.Tr = &http.Transport{
+		DialContext:     dialUpstream,
+		TLSClientConfig: &tls.Config{RootCAs: roots},
+	}
 	proxy.ConnectDial = nil
 	proxy.ConnectionErrHandler = func(w io.Writer, ctx *goproxy.ProxyCtx, _ error) {
 		_ = proxyResponse(
@@ -106,10 +123,12 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 
 	s := &Server{
 		listener:      listener,
+		tokenRules:    &tokenRules,
 		server:        httpServer,
 		errCh:         make(chan error, 1),
 		ca:            ca,
 		compiledRules: compiledRules,
+		reviewSecrets: reviewSecrets(cfg.SecretValues, compiledRules),
 		egress:        egress,
 		bodyScanner:   bodyScanner,
 		reviewer:      limitReviews(cfg.Reviewer),
@@ -164,6 +183,7 @@ func (s *Server) Stop(ctx context.Context) error {
 
 	s.stopOnce.Do(func() {
 		s.approvals.close()
+		s.tokens.close()
 		s.mu.Lock()
 		server := s.server
 		s.mu.Unlock()
@@ -278,6 +298,12 @@ func (s *Server) handleRequest(
 		}
 		return req, blockScannedRequest(req, state, target, scan)
 	}
+	rules := s.matchingRules(req)
+	exchange, ok := s.tokenExchange(req, target, state.trace, body, rules)
+	if !ok {
+		return req, refuseIncompleteReview(req, state, target, "invalid_response_token")
+	}
+	state.tokens = exchange
 	var allowRead string
 	if s.reviewer != nil {
 		allowRead = s.readAllowRule(req, target, body)
@@ -285,12 +311,19 @@ func (s *Server) handleRequest(
 			req.Header.Del("If-None-Match")
 		} else {
 			// Build the model input before request rules can substitute credentials.
-			rules := s.matchingRules(req)
+			rules := exchange.reviewRules(rules)
 			input := ReviewInput{}
 			if problem := s.reviewMetadataProblem(req, target, rules); problem != "" {
 				input.Omissions = []string{problem}
 			} else {
-				input = s.bodyScanner.buildDecisionInput(req, target, body, rules)
+				builder := reviewBuilder{scanner: s.bodyScanner, guard: credentialGuard{known: s.reviewSecrets}}
+				if exchange != nil {
+					builder.guard.alias = exchange.alias
+				}
+				input = builder.buildDecisionInput(req, target, body, rules)
+				if exchange != nil && exchange.bearer {
+					input.ReturnedTokens++
+				}
 			}
 			if resp := s.checkReview(req, state, target, input, body); resp != nil {
 				return req, resp
@@ -299,6 +332,7 @@ func (s *Server) handleRequest(
 	}
 	scan, resp := s.prepareUpstream(req, state, target, body)
 	if resp != nil {
+		state.approval.finish("blocked", 0)
 		return req, resp
 	}
 	details := scan.logAttrs()
@@ -317,12 +351,12 @@ func (s *Server) prepareUpstream(
 	target destination,
 	body []byte,
 ) (scanResult, *http.Response) {
-	enforce := s.enforcesReview()
+	enforce := s.enforcesReview() || state.tokens != nil
 	rules := s.compiledRules
 	if enforce {
 		// Match every rule against the validated destination before any path substitutions.
 		rules = s.matchingRules(req)
-		if problem := s.reviewMetadataProblem(req, target, rules); problem != "" {
+		if problem := s.reviewMetadataProblem(req, target, state.tokens.reviewRules(rules)); problem != "" {
 			return scanResult{}, refuseIncompleteReview(req, state, target, problem)
 		}
 		prepareReviewedMetadata(req, target)
@@ -332,6 +366,10 @@ func (s *Server) prepareUpstream(
 			continue
 		}
 		rule.apply(req, enforce, state)
+	}
+	body, ok := state.tokens.restore(req, state, body, s.bodyScanner.maxBodyBytes)
+	if !ok {
+		return scanResult{}, refuseIncompleteReview(req, state, target, "invalid_response_token")
 	}
 	scan := s.bodyScanner.scan(req, body)
 	if scan.reason != "" {

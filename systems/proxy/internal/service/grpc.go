@@ -21,7 +21,9 @@ type RuntimeInfo struct {
 	CACertPEM            []byte
 	EnvValues            map[string]string
 	PolicyRevision       string
-	TakeRefusals         func(string) []*proxypb.Refusal
+	TakeRefusals         func(string, bool) []*proxypb.Refusal
+	OpenTokenSession     func(string, chan<- *proxypb.Refusal) func()
+	Shutdown             <-chan struct{}
 }
 
 // GRPCServer implements the proxy admin API.
@@ -69,8 +71,43 @@ func (s *GRPCServer) GetRuntimeInfo(
 			{Name: "env_placeholders", Enabled: true},
 			{Name: "persistent_ca", Enabled: true},
 			{Name: proxytrace.Capability, Enabled: s.info.TakeRefusals != nil},
+			{Name: proxytrace.TokenSessions, Enabled: s.info.OpenTokenSession != nil},
 		},
 	}, nil
+}
+
+// OpenTokenSession binds the token cache to the lifetime of an exec admin stream.
+func (s *GRPCServer) OpenTokenSession(
+	req *proxypb.OpenTokenSessionRequest,
+	stream grpc.ServerStreamingServer[proxypb.OpenTokenSessionResponse],
+) error {
+	if !proxytrace.ValidToken(req.GetTraceToken()) {
+		return status.Error(codes.InvalidArgument, "invalid trace token")
+	}
+	if s.info.OpenTokenSession == nil {
+		return status.Error(codes.FailedPrecondition, "response tokens disabled")
+	}
+	updates := make(chan *proxypb.Refusal, 128)
+	closeSession := s.info.OpenTokenSession(req.GetTraceToken(), updates)
+	if closeSession == nil {
+		return status.Error(codes.ResourceExhausted, "token session unavailable")
+	}
+	defer closeSession()
+	if err := stream.Send(&proxypb.OpenTokenSessionResponse{}); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-stream.Context().Done():
+			return nil
+		case <-s.info.Shutdown:
+			return nil
+		case update := <-updates:
+			if err := stream.Send(&proxypb.OpenTokenSessionResponse{ApprovalChanged: update}); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // TakeRefusals returns proxy diagnostics associated with one command.
@@ -84,7 +121,9 @@ func (s *GRPCServer) TakeRefusals(
 	if s.info.TakeRefusals == nil {
 		return &proxypb.TakeRefusalsResponse{}, nil
 	}
-	return &proxypb.TakeRefusalsResponse{Refusals: s.info.TakeRefusals(req.GetTraceToken())}, nil
+	return &proxypb.TakeRefusalsResponse{
+		Refusals: s.info.TakeRefusals(req.GetTraceToken(), req.GetCommandFinished()),
+	}, nil
 }
 
 func cloneStringMap(values map[string]string) map[string]string {

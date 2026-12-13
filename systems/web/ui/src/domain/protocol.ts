@@ -11,6 +11,9 @@ import type {
   EgressRequest,
   EgressResult,
   EgressUnreadPayload,
+  TokenEndpoint,
+  TokenFlow,
+  TokenRule,
   FinalPayload,
   Frame,
   Message,
@@ -130,9 +133,29 @@ const egressEntry = (value: unknown): value is EgressEntry =>
   typeof value.destination === "string" &&
   typeof value.expires_at === "string" &&
   stringArray(value.risks);
+const tokenEndpoint = (value: unknown): value is TokenEndpoint =>
+  isRecord(value) &&
+  typeof value.host === "string" &&
+  typeof value.method === "string" &&
+  typeof value.path === "string" &&
+  optionalString(value.field) &&
+  optionalString(value.part);
+const tokenFlow = (value: unknown): value is TokenFlow =>
+  isRecord(value) &&
+  tokenEndpoint(value.source) &&
+  tokenEndpoint(value.destination) &&
+  typeof value.with_credential === "boolean";
+const tokenRule = (value: unknown): value is TokenRule =>
+  isRecord(value) &&
+  typeof value.id === "string" &&
+  tokenFlow(value.flow) &&
+  (value.pattern === undefined || tokenFlow(value.pattern)) &&
+  typeof value.created_at === "string" &&
+  optionalString(value.expires_at);
 const egressDetails = (value: unknown): value is EgressDetails =>
   isRecord(value) &&
   egressEntry(value.entry) &&
+  (value.rule === undefined || tokenRule(value.rule)) &&
   typeof value.url === "string" &&
   typeof value.body === "string" &&
   (value.body_bytes === undefined ||
@@ -189,6 +212,9 @@ function isServerFrame(f: Frame): f is ServerFrame {
       return (
         typeof p.status === "string" &&
         (p.pending === undefined || (Array.isArray(p.pending) && p.pending.every(egressEntry))) &&
+        (p.rules === undefined || (Array.isArray(p.rules) && p.rules.every(tokenRule))) &&
+        (p.suggestions === undefined ||
+          (Array.isArray(p.suggestions) && p.suggestions.every(tokenRule))) &&
         (p.details === undefined || egressDetails(p.details)) &&
         (p.upstream_status === undefined || integer(p.upstream_status))
       );

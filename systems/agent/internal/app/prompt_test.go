@@ -22,13 +22,12 @@ func TestComposeSystemPromptIncludesRuntimeAndExecGuidance(t *testing.T) {
 	}()
 
 	info := runtimeEnvironmentInfo{
-		WorkspaceDir:        "/workspace",
-		MemoryDir:           "/memory",
-		MediaDir:            "/media",
-		SkillsDir:           "/skills",
-		ExecutorType:        "local-nix-shell",
-		ProxyEnabled:        true,
-		ProxyPolicyRevision: "rev-1",
+		WorkspaceDir: "/workspace",
+		MemoryDir:    "/memory",
+		MediaDir:     "/media",
+		SkillsDir:    "/skills",
+		ExecutorType: "local-nix-shell",
+		ProxyEnabled: true,
 	}
 
 	prompt := composeSystemPrompt("Base prompt", "Jared", info, []agent.ToolDefinition{
@@ -59,7 +58,8 @@ func TestComposeSystemPromptIncludesRuntimeAndExecGuidance(t *testing.T) {
 		"- Runtime media root: /media",
 		"- Shared skills root: /skills",
 		"- Command runtime: q15-exec sessions via local-nix-shell",
-		"- Proxy-mediated exec env injection is enabled (policy revision: rev-1).",
+		"Keep steps that share temporary tokens in one exec session.",
+		"Report approval only from session notices.",
 		"- Exec has no direct network route or external DNS; outbound HTTP(S) goes through `HTTP_PROXY`/`HTTPS_PROXY` (`http://q15-proxy:18080`).",
 		"socat TCP-LISTEN:<localport>,bind=127.0.0.1,reuseaddr,fork PROXY:q15-proxy:<host>:<port>,proxyport=18080",
 		"$CURL_CA_BUNDLE",
@@ -77,6 +77,7 @@ func TestComposeSystemPromptIncludesRuntimeAndExecGuidance(t *testing.T) {
 
 	for _, unwanted := range []string{
 		"Every exec call must include a non-empty `packages` array",
+		"policy revision:", "returns when the command exits", "approval.sock",
 		"WORKING_MEMORY.md", "OPEN_LOOPS.md", "cognition", "consolidation_checkpoint",
 		"Every call must include a non-empty packages array",
 	} {
@@ -87,6 +88,13 @@ func TestComposeSystemPromptIncludesRuntimeAndExecGuidance(t *testing.T) {
 
 	if strings.Index(prompt, "<runtime_environment>") < strings.Index(prompt, "Base prompt") {
 		t.Fatalf("runtime section should appear after base prompt:\n%s", prompt)
+	}
+}
+
+func TestProxyGuidanceRequiresProxy(t *testing.T) {
+	prompt := renderRuntimeEnvironmentPrompt("", runtimeEnvironmentInfo{})
+	if strings.Contains(prompt, "temporary tokens") || strings.Contains(prompt, "approval") {
+		t.Fatal("proxy guidance offered without a proxy")
 	}
 }
 

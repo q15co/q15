@@ -27,6 +27,7 @@ type ManagerConfig struct {
 	DefaultEnv        []string
 	Executor          Executor
 	TakeProxyRefusals func(context.Context, string) ([]*proxypb.Refusal, error)
+	OpenTokenSession  func(context.Context, string) (<-chan *proxypb.Refusal, func(), error)
 }
 
 // Manager owns concurrent session state for the gRPC service.
@@ -35,6 +36,7 @@ type Manager struct {
 	defaultWorkingDir string
 	defaultEnv        []string
 	takeProxyRefusals func(context.Context, string) ([]*proxypb.Refusal, error)
+	openTokenSession  func(context.Context, string) (<-chan *proxypb.Refusal, func(), error)
 
 	mu       sync.RWMutex
 	sessions map[string]*managedSession
@@ -47,8 +49,9 @@ type managedSession struct {
 	packages   []string
 	workingDir string
 
-	process *RunningCommand
-	trace   string
+	process           *RunningCommand
+	trace             string
+	closeTokenSession func()
 
 	mu                sync.Mutex
 	cond              *sync.Cond
@@ -81,6 +84,7 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		defaultWorkingDir: cfg.DefaultWorkingDir,
 		defaultEnv:        append([]string(nil), cfg.DefaultEnv...),
 		takeProxyRefusals: cfg.TakeProxyRefusals,
+		openTokenSession:  cfg.OpenTokenSession,
 		sessions:          make(map[string]*managedSession),
 	}, nil
 }
@@ -105,8 +109,22 @@ func (m *Manager) StartSession(
 
 	env := append([]string(nil), m.defaultEnv...)
 	var trace string
-	if m.takeProxyRefusals != nil {
+	if m.takeProxyRefusals != nil || m.openTokenSession != nil {
 		trace = traceProxyEnv(env)
+	}
+	var updates <-chan *proxypb.Refusal
+	var closeSession func()
+	if m.openTokenSession != nil {
+		var err error
+		updates, closeSession, err = m.openTokenSession(ctx, trace)
+		if err != nil {
+			return nil, fmt.Errorf("open proxy token session: %w", err)
+		}
+		defer func() {
+			if closeSession != nil {
+				closeSession()
+			}
+		}()
 	}
 	process, err := m.executor.Start(ctx, CommandRequest{
 		Command:    command,
@@ -121,15 +139,16 @@ func (m *Manager) StartSession(
 	id := fmt.Sprintf("sess-%d", m.nextID.Add(1))
 	now := time.Now().UTC()
 	session := &managedSession{
-		id:         id,
-		command:    command,
-		packages:   append([]string(nil), packages...),
-		workingDir: workingDir,
-		process:    process,
-		trace:      trace,
-		stdinOpen:  keepStdinOpen && process.Stdin != nil,
-		state:      execpb.SessionState_SESSION_STATE_RUNNING,
-		startedAt:  now,
+		id:                id,
+		command:           command,
+		packages:          append([]string(nil), packages...),
+		workingDir:        workingDir,
+		process:           process,
+		trace:             trace,
+		closeTokenSession: closeSession,
+		stdinOpen:         keepStdinOpen && process.Stdin != nil,
+		state:             execpb.SessionState_SESSION_STATE_RUNNING,
+		startedAt:         now,
 	}
 	session.cond = sync.NewCond(&session.mu)
 	session.appendEventLocked(newStartedEvent(id, 1, now))
@@ -146,7 +165,15 @@ func (m *Manager) StartSession(
 	m.sessions[id] = session
 	m.mu.Unlock()
 
+	if updates != nil {
+		session.streams.Go(func() {
+			for update := range updates {
+				session.approvalChanged(update)
+			}
+		})
+	}
 	session.streams.Add(2)
+	closeSession = nil
 	go m.captureStream(session, process.Stdout, true)
 	go m.captureStream(session, process.Stderr, false)
 	go m.waitForExit(session)
@@ -338,6 +365,10 @@ func (m *Manager) waitForExit(session *managedSession) {
 		return
 	}
 	err := session.process.Wait()
+	if session.closeTokenSession != nil {
+		session.closeTokenSession()
+		session.closeTokenSession = nil
+	}
 	session.streams.Wait()
 	exitCode, hasExitCode := exitCodeFromWait(err)
 	refusals := m.sessionProxyRefusals(session.trace)
@@ -348,7 +379,9 @@ func (m *Manager) waitForExit(session *managedSession) {
 	session.finishedAt = time.Now().UTC()
 	session.exitCode = exitCode
 	session.hasExitCode = hasExitCode
-	session.proxyRefusals = refusals
+	for _, refusal := range refusals {
+		session.addProxyRefusalLocked(refusal)
+	}
 
 	if session.state == execpb.SessionState_SESSION_STATE_TERMINATING {
 		session.state = execpb.SessionState_SESSION_STATE_TERMINATED
@@ -474,7 +507,7 @@ func (s *managedSession) eventsAfter(afterEventIndex int64) ([]*execpb.SessionEv
 		if event.GetEventIndex() <= afterEventIndex {
 			continue
 		}
-		events = append(events, cloneEvent(event))
+		events = append(events, proto.CloneOf(event))
 	}
 	return events, s.isTerminalLocked()
 }
@@ -578,46 +611,6 @@ func exitCodeFromWait(err error) (int32, bool) {
 		return int32(exitErr.ExitCode()), true
 	}
 	return 0, false
-}
-
-func cloneEvent(event *execpb.SessionEvent) *execpb.SessionEvent {
-	if event == nil {
-		return nil
-	}
-	clone := &execpb.SessionEvent{
-		EventIndex: event.GetEventIndex(),
-		OccurredAt: timestamppb.New(event.GetOccurredAt().AsTime()),
-	}
-	switch payload := event.GetEvent().(type) {
-	case *execpb.SessionEvent_Started:
-		clone.Event = &execpb.SessionEvent_Started{
-			Started: &execpb.SessionStarted{SessionId: payload.Started.GetSessionId()},
-		}
-	case *execpb.SessionEvent_Stdout:
-		clone.Event = &execpb.SessionEvent_Stdout{
-			Stdout: &execpb.SessionOutput{Data: append([]byte(nil), payload.Stdout.GetData()...)},
-		}
-	case *execpb.SessionEvent_Stderr:
-		clone.Event = &execpb.SessionEvent_Stderr{
-			Stderr: &execpb.SessionOutput{Data: append([]byte(nil), payload.Stderr.GetData()...)},
-		}
-	case *execpb.SessionEvent_StdinClosed:
-		clone.Event = &execpb.SessionEvent_StdinClosed{
-			StdinClosed: &execpb.SessionStdinClosed{},
-		}
-	case *execpb.SessionEvent_Exited:
-		clone.Event = &execpb.SessionEvent_Exited{
-			Exited: &execpb.SessionExited{ExitCode: payload.Exited.GetExitCode()},
-		}
-	case *execpb.SessionEvent_Terminated:
-		clone.Event = &execpb.SessionEvent_Terminated{
-			Terminated: &execpb.SessionTerminated{
-				Reason: payload.Terminated.GetReason(),
-				Force:  payload.Terminated.GetForce(),
-			},
-		}
-	}
-	return clone
 }
 
 func isTerminalEvent(event *execpb.SessionEvent) bool {

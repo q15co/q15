@@ -449,7 +449,22 @@ The proxy builds the System One review input before injecting credentials. It in
 destination, method, decoded path and query, normalized content type, eligible headers and body
 evidence. The input excludes URL userinfo. Matched path and query placeholders and managed headers
 appear as `[managed credential]`. Paths and encoded queries have a 2 KiB limit each. Headers have an
-8 KiB review limit.
+8 KiB review limit. The proxy verifies upstream HTTPS certificates against its system trust store.
+
+Both modes check for configured secret values, placeholders, compact tokens, private keys and common
+credential fields locally before sampling text. If a credential is detected, the proxy withholds the
+request from the decision provider. Enforce mode holds it for local approval when eligible. Shadow
+mode continues normal forwarding. The proxy checks for managed values and compact tokens in any
+field. For pasted logs it also uses the same credential field names as for structured data. It
+cannot identify every opaque value, disguised secret or credential visible in image pixels.
+
+The proxy checks for recognizable token formats and credential assignments locally in Go. It uses
+the field name and the shape of the value together to distinguish potential credentials from
+ordinary identifiers. The checks require no external scanner, downloads or rule files.
+
+In enforce mode, the proxy automatically protects
+[temporary response tokens](#temporary-response-tokens) from supported APIs. A raw JWT in a later
+request still goes through the local credential check.
 
 The proxy decodes declared encodings, recognizable whole-body Base64 and gzip wrappers, and up to
 128 multipart parts within the three-layer limit. Configured marker checks cover the full body
@@ -482,7 +497,7 @@ egress:
 
 The proxy needs `OLLAMA_API_KEY` or `OLLAMA_API_KEY_FILE`. Compose and Quadlet profiles with an
 Ollama Cloud credential reuse the agent's `ollama_api_key` secret. An absent `egress.decision`
-leaves review disabled. Both modes send the pre-injection state and image previews directly to
+leaves review disabled. Both modes send eligible, sanitized evidence and image previews directly to
 Ollama Cloud. Enable review only for traffic authorized to share that information with Ollama.
 Marker scan failures, incomplete inputs, trailers and protocol upgrades skip the model call. CONNECT
 handshakes and explicit raw tunnels keep their existing destination policy.
@@ -533,23 +548,27 @@ usage. Cloud review discloses the supplied state to Ollama. The reviewer assumes
 independently verified consent to share private information.
 
 In the q15-web sidebar, **Approvals** shows a badge for new requests. Opening or refreshing the
-queue clears the badge for the requests shown. Select the ID reported by the exec tool to inspect
-the method, destination, URL, headers, body preview and any reviewed images. A warning identifies
-partial reviews. **Approve and send once** sends the entire saved request and shows the upstream
-HTTP status. **Discard request** removes it. Re-running the exec command starts a new review. Each
-hold is kept in proxy memory for ten minutes and is discarded on restart. The proxy retains up to 64
-requests with a combined 64 MiB budget for request data and previews. A hold that cannot fit stays
-blocked without an approval action. Only model holds are eligible. Deterministic denies, scan
-failures and provider failures have no approval action. The approval channel uses the authenticated,
-sealed browser connection and a Unix socket shared by the agent and proxy. The saved request has no
-injected credentials. The proxy applies its normal credential rules and marker checks before sending
-it. A redirect is returned as an upstream status without being followed. If delivery cannot be
-confirmed, check the destination before retrying.
+queue clears the badge for the requests shown. Open a request to inspect its method, destination,
+redacted URL, headers, body preview and any reviewed images. A warning identifies partial reviews.
+The original client waits up to 90 seconds and can time out sooner. **Approve and send once**
+resumes that request with normal credential injection, marker checks and response protection. The
+client receives the upstream response so a multi-step command can continue. **Discard request**
+declines it. Expiry, client disconnect while waiting or proxy restart ends the hold. There is no
+independent replay. If delivery cannot be confirmed after approval, check the destination before
+retrying.
 
-After the operator resolves a hold, `exec_read` on the original session reports the proxy receipt,
-including the upstream HTTP status when the proxy got a response. The receipt is separate from shell
-stdout and stderr and contains no response body. The proxy retains the latest 256 outcomes in
-memory.
+The proxy retains up to 64 pending requests with a combined 64 MiB budget for request data and
+previews. A hold that cannot fit stays blocked without an approval action. Only new credential uses,
+local credential holds and model holds associated with an exec trace are eligible. Deterministic
+denies, scan failures and provider failures have no approval action. The approval channel uses the
+authenticated, sealed browser connection and a Unix socket shared by the agent and proxy.
+
+When the proxy queues or resolves a hold, `exec` and `exec_read` can return early. The agent sees
+the destination, approval state and upstream HTTP status when available. These notices stay separate
+from command output and omit approval IDs, request contents and response bodies. Use `exec_read` on
+the same session with the last event cursor and `wait_seconds` to wait for another change or command
+exit. A receipt describes one request. The command can still be running. The proxy retains the
+latest 256 outcomes in memory.
 
 The opt-in `TestOllamaEgressEvaluation` runs the production reviewer against labeled synthetic
 requests. It reports missed disclosures and other missed holds, false holds, latency, and token
@@ -596,3 +615,54 @@ proxy:
 ```
 
 Proxy secret aliases resolve from either the uppercased alias env var or its `_FILE` companion.
+
+### Temporary response tokens
+
+In enforce mode, a command that authenticates using a managed HTTPS header can receive a JWT from
+the API. The proxy keeps the original in memory and signs a substitute with a fresh local key. The
+client can read **all original claims**, including any private values in them. Clients that verify
+the issuer signature or rely on the exact token bytes are incompatible. The proxy relies on verified
+HTTPS for provenance and checks the JWT time claims without verifying the issuer signature.
+
+Keep the existing `proxy.env` and `proxy.rules` mappings for the underlying credentials. Upgrade
+exec, proxy, agent and web together. New token uses require no host policy edits or restarts.
+
+1. When a command first tries to use a substitute, open **Approvals**. Check the issuing endpoint,
+   destination and field, along with the rest of the request. **Allow once** resumes that single
+   request. **Allow and remember** also authorizes future matching uses. **Deny** discards it.
+1. Exact paths are the default. For a final UUID or 16–128 hexadecimal characters, you can choose
+   the displayed pattern instead. For example, `/files/{hex:32}` accepts a final 32-digit hex
+   segment. Verify that every ID covered by the pattern is appropriate. Earlier segments stay fixed.
+1. Open **Rules** to revoke a saved rule immediately. If the client disconnects or the 90-second
+   window closes, the proxy can show a suggestion there for up to 24 hours. **Save for future
+   requests** never replays the expired request. Restarting clears these in-memory suggestions.
+
+Each rule binds both HTTPS hosts and ports, methods, paths, response field, destination placement
+and the managed credential mapping. A different host requires explicit approval and must share the
+same registrable domain and port. The proxy uses the public suffix list, including private suffixes.
+Check that you trust both hosts. There are no wildcard hosts. Queries remain subject to normal
+review and do not select a token rule. A rule only permits credential use. The normal destination,
+marker, credential and decision checks still apply to every request.
+
+The proxy stores up to 128 saved rules in `credential-rules.json` in its existing state directory
+(`/var/lib/q15/proxy` by default). Keep this volume private and persistent. It includes route and
+field names and an identifier for the configured credential mapping. It excludes tokens, claims,
+query strings, header values and request bodies. Rules apply across commands on this proxy until
+revoked. Each command must still obtain its own token.
+
+#### Supported exchanges
+
+- Discovery covers verified HTTPS JSON responses to managed header requests and approved temporary
+  credential uses. Use canonical paths and header-only credential mappings. The proxy buffers up to
+  4 MiB of JSON. It replaces up to 16 JWT strings in successful responses. A malformed, oversized or
+  ambiguous protected response can return HTTP 502 after the upstream operation has run. Tunnels,
+  non-JSON bodies and unmanaged responses are outside discovery.
+- Send one literal substitute as an Authorization bearer token, a JSON string field, or a JSON field
+  inside a named multipart form part. Use uncompressed requests. A batch upload can return a second
+  token for a publish request. Each distinct handoff has its own approval.
+- The proxy redacts substitutes in decision requests and approval previews. It restores the original
+  after approval and checks validity again before sending. Treat the substitute and exec proxy URL
+  as sensitive. Together they can authorize a matching operation while the command runs.
+- The proxy retains at most 256 JWTs of up to 8 KiB each. They expire at the earlier of the upstream
+  expiry and one hour. Closing the exec command stream or restarting the proxy discards them.
+  Missing sessions, invalid uses and exhausted token storage fail closed.

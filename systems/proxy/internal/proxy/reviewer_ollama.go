@@ -52,7 +52,16 @@ var riskThresholds = map[string]float64{
 	reputationRisk: 0.3159,
 }
 
+func credentialHold() ReviewResult {
+	return ReviewResult{Recommendation: ReviewHold, Risks: []string{credentialRisk}}
+}
+
 func (r *systemOneReviewer) Review(ctx context.Context, input ReviewInput) (ReviewResult, error) {
+	// The opt-in evaluation also invokes this client directly.
+	guard := credentialGuard{}
+	if input.localCredential || guard.metadata(input) || guard.sensitive([]byte(input.BodyText)) {
+		return credentialHold(), nil
+	}
 	resp, err := r.client.Check(ctx, decision.Request{
 		Model: r.model, State: input, Images: input.Images, Questions: reviewQuestions(input),
 	})

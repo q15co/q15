@@ -69,7 +69,12 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 		return err
 	}
 
-	var takeRefusals func(string) []*proxypb.Refusal
+	var takeRefusals func(string, bool) []*proxypb.Refusal
+	var openTokenSession func(string, chan<- *proxypb.Refusal) func()
+	if runtime.Egress.Decision != nil &&
+		runtime.Egress.Decision.Mode == policy.DecisionEnforce {
+		openTokenSession = dataPlane.OpenTokenSession
+	}
 	if len(runtime.Egress.Deny) > 0 || runtime.Egress.Decision != nil {
 		takeRefusals = dataPlane.TakeRefusals
 	}
@@ -82,6 +87,8 @@ func Serve(ctx context.Context, runtime config.Runtime) error {
 		EnvValues:            runtime.EnvValues,
 		PolicyRevision:       runtime.PolicyRevision,
 		TakeRefusals:         takeRefusals,
+		OpenTokenSession:     openTokenSession,
+		Shutdown:             ctx.Done(),
 	})
 	if err != nil {
 		shutdownCtx, cancel := context.WithCancel(context.Background())

@@ -205,7 +205,30 @@ export interface EgressEntry {
   expires_at: string;
 }
 
+export interface TokenEndpoint {
+  host: string;
+  method: string;
+  path: string;
+  field?: string;
+  part?: string;
+}
+
+export interface TokenFlow {
+  source: TokenEndpoint;
+  destination: TokenEndpoint;
+  with_credential: boolean;
+}
+
+export interface TokenRule {
+  id: string;
+  flow: TokenFlow;
+  pattern?: TokenFlow;
+  created_at: string;
+  expires_at?: string;
+}
+
 export interface EgressDetails {
+  rule?: TokenRule;
   entry: EgressEntry;
   url: string;
   headers: string[];
@@ -218,6 +241,8 @@ export interface EgressDetails {
 
 export interface EgressResult {
   status: string;
+  rules?: TokenRule[];
+  suggestions?: TokenRule[];
   pending?: EgressEntry[];
   details?: EgressDetails;
   upstream_status?: number;

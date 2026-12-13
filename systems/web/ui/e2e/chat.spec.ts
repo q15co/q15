@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import type { ClientFrame } from "../src/domain/protocol";
-import type { Attachment, Frame, Page } from "../src/generated/protocol";
+import type { Attachment, Frame, Page, TokenRule } from "../src/generated/protocol";
 
 import { parseMediaFiles } from "../src/domain/media";
 import { parseClientFrame, parseSealed, parseWireFrame } from "../src/domain/protocol";
@@ -81,13 +81,20 @@ async function backend(
   paginate = false,
   sealers = new Map<string, TestSealer>(),
   unreadApprovals = 0,
+  proposal?: TokenRule,
 ) {
   const requests: ClientFrame[] = [];
+  let saved: TokenRule[] = [];
   const pending = Array.from({ length: unreadApprovals }, (_, i) => ({
     id: `Q15FIXTUREAPPROVALREQUEST${i}`,
     method: "POST",
     destination: "tickets.example.test:38081",
-    risks: i === 0 ? ["sensitive_disclosure", "credential_exposure"] : ["reputational_risk"],
+    risks:
+      proposal === undefined
+        ? i === 0
+          ? ["sensitive_disclosure", "credential_exposure"]
+          : ["reputational_risk"]
+        : ["new_credential_use"],
     expires_at: "2026-03-14T11:00:00Z",
   }));
   await page.route("**/api/turns?**", (route) => {
@@ -173,6 +180,16 @@ async function backend(
         send(frame("egress.result", { status: "pending", pending }, request.id));
         send(frame("egress.unread", { count: 0 }));
       }
+      if (request.type === "egress.request" && proposal !== undefined) {
+        if (request.payload.action === "remember_pattern") {
+          saved = [{ ...proposal, flow: required(proposal.pattern) }];
+          send(frame("egress.result", { status: "sent", upstream_status: 200 }, request.id));
+        }
+        if (request.payload.action === "revoke_rule") saved = [];
+        if (["rules", "revoke_rule"].includes(request.payload.action)) {
+          send(frame("egress.result", { status: "rules", rules: saved }, request.id));
+        }
+      }
       if (request.type === "egress.request" && request.payload.action === "inspect") {
         const id = request.payload.id;
         const entry = required(pending.find((item) => item.id === id));
@@ -183,6 +200,7 @@ async function backend(
               status: "details",
               details: {
                 entry,
+                rule: proposal,
                 url: "https://tickets.example.test:38081/issues",
                 headers: ["Content-Type: application/json", "Accept: application/json"],
                 body: '{"title":"Synthetic approval fixture","note":"Review this report before sending."}',
@@ -312,6 +330,57 @@ test("send, queue, stop, themes, and narrow screens work in a browser", async ({
   expect(errors).toEqual([]);
 });
 
+test("mobile approval remembers the selected credential scope and Rules can revoke it", async ({
+  page,
+}) => {
+  const source = {
+    host: "uploads.example.test:38081",
+    method: "POST",
+    path: "/items/0123456789abcdef",
+    field: "result.jwt",
+  };
+  const destination = {
+    host: "tickets.example.test:38081",
+    method: "POST",
+    path: "/issues",
+    field: "assets.jwt",
+    part: "metadata",
+  };
+  const flow = { source, destination, with_credential: true };
+  const proposal = {
+    id: "Q15FIXTUREAPPROVALREQUEST0",
+    created_at: "2026-03-14T11:00:00Z",
+    flow,
+    pattern: { ...flow, source: { ...source, path: "/items/{hex:16}" } },
+  };
+  await backend(page, emptyHistory, undefined, false, undefined, 1, proposal);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByLabel("Open navigation").click();
+  await page.getByRole("button", { name: "Approvals, 1 unread" }).click();
+  await page.getByRole("button", { name: "POST tickets.example.test:38081" }).click();
+  const choice = page.getByRole("checkbox");
+  await expect(choice).not.toBeChecked();
+  await choice.check();
+  const remember = page.getByRole("button", { name: "Allow and remember" });
+  await remember.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/credential-approval-mobile.png" });
+  await remember.click();
+  await expect(page.getByText(/Request sent/u)).toBeVisible();
+  await page.getByLabel("Open navigation").click();
+  await page.getByRole("button", { name: "Rules", exact: true }).click();
+  await expect(page.getByText("/items/{hex:16}")).toBeVisible();
+  expect(
+    await page
+      .getByRole("region", { name: "Rules" })
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await page.screenshot({ path: "test-results/credential-rules-mobile.png" });
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText(/No saved rules/u)).toBeVisible();
+});
+
 test("sidebar approvals replace chat and preserve the draft on mobile", async ({ page }) => {
   const requests = await backend(page, emptyHistory, undefined, false, undefined, 2);
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -363,6 +432,7 @@ test("sidebar approvals replace chat and preserve the draft on mobile", async ({
 test("installation only appears for an event with an available prompt", async ({ page }) => {
   await backend(page);
   await page.goto("/");
+  await expect(page.getByText("Connected", { exact: true })).toBeVisible();
   const install = page.getByRole("button", { name: "Install", exact: true });
   await page.evaluate(() => window.dispatchEvent(new Event("beforeinstallprompt")));
   await expect(install).toHaveCount(0);

@@ -113,14 +113,14 @@ A `context_window` tag reports the actual attempt's model reference, estimated i
 input capacity, remaining capacity, discovered model capacity, output reserve and safety reserve.
 The usable input capacity is the window-derived request ceiling, rather than the assembly target. It
 is also labelled with the running executable's commit, source modification state and build
-provenance. The note explicitly distinguishes this current state from version claims in conversation
-history. It is rebuilt after each tool step and model change. The full request, including tool
-definitions and an allowance for these counters, remains inside the configured limits. The tag is a
-request-only user-role note at the tail, preserving the stable system instructions and preceding
-conversation for provider prefix caching. It does not become part of the stored conversation. The
-fitter counts each candidate request once and reserves space for the note; no self-referential
-counter loop is needed. History labels also report token estimates for the shown turn content.
-Provider-reported usage may differ. Unknown model capacity and reserves are labelled explicitly.
+provenance. The note is rebuilt after each tool step and model change. The full request, including
+tool definitions and an allowance for these counters, remains inside the configured limits. The tag
+is a request-only system note after the stable system instructions. This keeps the current user
+request and tool results in their original order. Only the instructions before the dynamic note
+remain stable for prefix caching. The note stays out of the stored conversation. The fitter counts
+each candidate request once and reserves space for the note; no self-referential counter loop is
+needed. History labels also report token estimates for the shown turn content. Provider-reported
+usage may differ. Unknown model capacity and reserves are labelled explicitly.
 
 Delegated subagents use their own model's full usable context window. Their context contains the
 delegated task, skills and their own work; parent history is not loaded automatically. Full tool

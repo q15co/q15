@@ -110,7 +110,7 @@ func TestEgressReviewPrecedesCredentialInjection(t *testing.T) {
 				input.Path != "/"+pathSecret+"/[managed credential].narinfo" ||
 				input.Query.Get(
 					"token",
-				) != query+"[managed credential]" || input.BodyText != payload ||
+				) != "[managed credential]" || input.BodyText != payload ||
 				input.Headers.Get("X-Client-Tag") != "fixture-tag" ||
 				input.Headers.Get("X-Client-Connection") != "" {
 				t.Error("reviewer did not receive the request before credential injection")
@@ -252,11 +252,13 @@ func TestEgressDeniesHTTPAndConnectBeforeForwarding(t *testing.T) {
 	if requests.Load() != 0 {
 		t.Fatal("denied traffic reached the upstream server")
 	}
-	if got := server.TakeRefusals("abcdef0123456789abcdef0123456789"); len(got) != 0 {
+	if got := server.TakeRefusals("abcdef0123456789abcdef0123456789", false); len(got) != 0 {
 		t.Fatalf("another command received refusals: %v", got)
 	}
-	if got := server.TakeRefusals(trace); len(got) != 1 || got[0].GetDestination() != authority ||
-		got[0].GetRule() != "blocked" || got[0].GetCode() != proxytrace.DestinationDenied {
+	if got := server.TakeRefusals(trace, false); len(got) != 1 ||
+		got[0].GetDestination() != authority ||
+		got[0].GetRule() != "blocked" ||
+		got[0].GetCode() != proxytrace.DestinationDenied {
 		t.Fatalf("unexpected command refusals: %v", got)
 	}
 }
