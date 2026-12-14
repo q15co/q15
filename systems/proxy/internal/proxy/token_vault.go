@@ -153,8 +153,14 @@ func (s *tokenSession) issue(binding tokenBinding, value string) (string, tokenR
 func parseResponseJWT(value string, claims jwt.MapClaims) (*jwt.Token, []string, error) {
 	parser := jwt.NewParser(jwt.WithStrictDecoding())
 	parsed, parts, err := parser.ParseUnverified(value, claims)
-	if err == nil || len(parts) != 3 {
+	if err == nil || len(parts) != 3 || parsed.Claims != nil {
 		return parsed, parts, err
+	}
+
+	// Some providers label credentials with a short prefix before the JWT.
+	// Parse the entire suffix strictly and keep the label on the vaulted value.
+	if label := jwtLabel.FindString(parts[0]); label != "" {
+		return parser.ParseUnverified(value[len(label):], claims)
 	}
 
 	// Some issuers leave unused bits set in the final header character.

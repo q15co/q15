@@ -10,6 +10,7 @@ import (
 var (
 	privateKeyBlock = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----`)
 	compactParts    = regexp.MustCompile(`ey[\w+/-]{10,}\.ey[\w+/-]{10,}\.`)
+	jwtLabel        = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{1,15}_`)
 	urlPassword     = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^/\s]+:[^/\s]+@`)
 	bearerAuth      = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/-]+`)
 	basicAuth       = regexp.MustCompile(`(?i)\bbasic\s+([A-Za-z0-9+/]+)`)
@@ -39,14 +40,21 @@ func containsCompactToken(text []byte) bool {
 		if len(header) < 6 {
 			continue
 		}
-		const encodedPrefix = 64
-		var prefix [encodedPrefix / 4 * 3]byte
-		n, _ := base64.RawURLEncoding.Decode(prefix[:], header[:min(len(header), encodedPrefix)])
-		object, ok := bytes.CutPrefix(bytes.TrimSpace(prefix[:n]), []byte("{"))
-		if ok && bytes.HasPrefix(bytes.TrimSpace(object), []byte{'"'}) {
+		if compactHeader(header) {
+			return true
+		}
+		if label := jwtLabel.Find(header); label != nil && compactHeader(header[len(label):]) {
 			return true
 		}
 	}
+}
+
+func compactHeader(header []byte) bool {
+	const encodedPrefix = 64
+	var prefix [encodedPrefix / 4 * 3]byte
+	n, _ := base64.RawURLEncoding.Decode(prefix[:], header[:min(len(header), encodedPrefix)])
+	object, ok := bytes.CutPrefix(bytes.TrimSpace(prefix[:n]), []byte("{"))
+	return ok && bytes.HasPrefix(bytes.TrimSpace(object), []byte{'"'})
 }
 
 func containsBasicAuth(text []byte) bool {
