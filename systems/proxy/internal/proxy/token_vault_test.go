@@ -156,6 +156,35 @@ func TestResponseHeaderPadBits(t *testing.T) {
 	}
 }
 
+func TestLabeledResponseJWT(t *testing.T) {
+	var s Server
+	session := newTestSession(t, &s)
+	const label = "demo1_"
+	const header = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+	// A short payload cannot match the two long segments in compactParts.
+	const value = label + header + ".e30.c2ln"
+	if !containsCompactToken([]byte(value)) {
+		t.Fatal("missed labeled JWT with empty claims")
+	}
+	alias, problem := session.issue(tokenBinding{}, value)
+	if problem != "" || !strings.HasPrefix(alias, aliasPrefix+"e30.") {
+		t.Fatalf("labeled token alias failed: %s", problem)
+	}
+	if entry, ok := session.lookup(alias); !ok || entry.value != value {
+		t.Fatal("original labeled bearer not retained")
+	}
+	for _, invalid := range []string{
+		"see " + value, "more_" + value, "a-1_" + value,
+		label + noncanonicalHeader + ".e30.c2ln",
+		label + header + ".e31.c2ln", value + ".extra",
+		label + syntheticJWT(time.Now().Add(-2*time.Hour)),
+	} {
+		if _, problem := session.issue(tokenBinding{}, invalid); problem == "" {
+			t.Fatal("invalid labeled token accepted")
+		}
+	}
+}
+
 func TestProtectedResponseFailsClosed(t *testing.T) {
 	log := captureScanLog(t)
 	var s Server

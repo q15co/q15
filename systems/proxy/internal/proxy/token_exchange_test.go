@@ -77,7 +77,7 @@ func TestTemporaryTokenRoundTrip(t *testing.T) {
 	const secret = "managed-secret-canary"
 	const placeholder = "__Q15_PROXY_ENV_0123456789abcdef0123456789abcdef__"
 	const trace = "aabbccddaabbccddaabbccddaabbccdd"
-	token := syntheticJWT(time.Now().Add(-time.Second))
+	token := "demo1_" + syntheticJWT(time.Now().Add(-time.Second))
 	uploadParts := strings.Split(syntheticJWT(time.Now().Add(-time.Minute)), ".")
 	uploadParts[0] = noncanonicalHeader
 	upload := strings.Join(uploadParts, ".")
