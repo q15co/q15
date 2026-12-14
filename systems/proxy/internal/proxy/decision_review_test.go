@@ -26,11 +26,11 @@ func (review reviewerFunc) Review(ctx context.Context, input ReviewInput) (Revie
 func TestEgressReviewControlsForwarding(t *testing.T) {
 	const mode = policy.DecisionEnforce
 	for _, tt := range []struct {
-		name, mode, body, referer, block string
-		recommendation                   Recommendation
-		err                              error
-		status                           int
-		calls                            int32
+		name, mode, body, referer, cookie, block string
+		recommendation                           Recommendation
+		err                                      error
+		status                                   int
+		calls                                    int32
 	}{
 		{name: "allow", mode: mode, recommendation: ReviewAllow, status: 204, calls: 1},
 		{name: "shadow hold", mode: policy.DecisionShadow, recommendation: ReviewHold, status: 204, calls: 1},
@@ -43,6 +43,10 @@ func TestEgressReviewControlsForwarding(t *testing.T) {
 		{name: "incomplete", mode: mode, body: "\x00", status: 403, block: "decision_incomplete"},
 		{name: "marker", mode: mode, body: testMarker, status: 403, block: "decision_preflight_block"},
 		{name: "header marker", mode: mode, referer: "https://example.test/" + testMarker, status: 403, block: "decision_preflight_block"},
+		{name: "cookie marker", mode: mode, cookie: "session=" + testMarker, status: 403, block: "decision_preflight_block"},
+		{name: "malformed cookie", mode: mode, cookie: "theme=dark; broken", status: 403, block: "decision_incomplete"},
+		{name: "client supplied mask", mode: mode, cookie: managedCredential, status: 403, block: "decision_incomplete"},
+		{name: "oversized cookie", mode: mode, cookie: "session=" + strings.Repeat("x", maxDecisionHeaderBytes), status: 403, block: "decision_incomplete"},
 		{name: "shadow marker", mode: policy.DecisionShadow, body: testMarker, status: 403, block: blockMarker},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,6 +76,9 @@ func TestEgressReviewControlsForwarding(t *testing.T) {
 			req := newScanRequest(t, upstream.URL, strings.NewReader(tt.body))
 			if tt.referer != "" {
 				req.Header.Set("Referer", tt.referer)
+			}
+			if tt.cookie != "" {
+				req.Header.Set("Cookie", tt.cookie)
 			}
 			resp, err := client.Do(req)
 			if err != nil {

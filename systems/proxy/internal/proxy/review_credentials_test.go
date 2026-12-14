@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -18,6 +19,45 @@ import (
 	"github.com/elazarl/goproxy"
 	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
+
+func TestClientCookiesReviewedLocally(t *testing.T) {
+	cookies := []string{"session=session-canary; theme=dark", `visitor={"id":"visitor-canary=="}`}
+	var calls atomic.Int32
+	reviewer := localDecisionEndpoint(t, func(data []byte) {
+		calls.Add(1)
+		if bytes.Contains(data, []byte("canary")) || bytes.Contains(data, []byte("theme=dark")) {
+			t.Error("client cookies reached the decision provider")
+		}
+		var request struct{ State ReviewInput }
+		if err := json.Unmarshal(data, &request); err != nil {
+			t.Error(err)
+		}
+		if !slices.Contains(request.State.Partial, "cookies_withheld") ||
+			request.State.Headers.Get("Accept") != "text/html" || request.State.Path != "/next" {
+			t.Error("missing cookie notice or surrounding evidence")
+		}
+	})
+	for _, mode := range []string{policy.DecisionEnforce, policy.DecisionShadow} {
+		t.Run(mode, func(t *testing.T) {
+			s := Server{
+				reviewer: reviewer,
+				egress:   policy.Egress{Decision: &policy.Decision{Mode: mode, Model: "clef"}},
+			}
+			req := httptest.NewRequest(http.MethodGet, "https://service.example.test/next", nil)
+			req.Header.Set("Accept", "text/html")
+			req.Header["Cookie"] = slices.Clone(cookies)
+			before := calls.Load()
+			forward, resp := s.handleRequest(req, &goproxy.ProxyCtx{})
+			if resp != nil {
+				_ = resp.Body.Close()
+				t.Fatalf("cookie replay refused: %s", resp.Status)
+			}
+			if calls.Load() != before+1 || !slices.Equal(forward.Header.Values("Cookie"), cookies) {
+				t.Error("expected a reviewed request with the original cookies")
+			}
+		})
+	}
+}
 
 func TestCredentialsNeverReachDecisionEndpoint(t *testing.T) {
 	token := syntheticJWT(time.Now())
@@ -46,8 +86,14 @@ func TestCredentialsNeverReachDecisionEndpoint(t *testing.T) {
 			egress:        policy.Egress{Decision: &policy.Decision{Mode: mode, Model: "clef"}},
 			reviewSecrets: reviewSecrets(map[string]string{"app": managed}, nil),
 		}
-		for _, tc := range []struct{ name, kind, body, suffix, header string }{
+		for _, tc := range []struct{ name, kind, body, suffix, header, cookie string }{
 			{name: "authorization", header: "Bearer " + canary},
+			{name: "managed value in cookie", cookie: "theme=dark; other=" + managed},
+			{name: "JWT in cookie", cookie: "session=" + token},
+			{name: "placeholder in cookie", cookie: "session=__Q15_PROXY_ENV_" + canary + "__"},
+			{name: "provider key in cookie", cookie: "session=" + providerKey},
+			{name: "cookie query field", suffix: "?cookie=" + canary},
+			{name: "pasted cookies", body: "Cookie: session=" + canary},
 			{name: "managed value elsewhere", body: "pasted " + managed},
 			{name: "managed encoded", body: base64.StdEncoding.EncodeToString([]byte(managed))},
 			{name: "raw", body: token},
@@ -100,6 +146,9 @@ func TestCredentialsNeverReachDecisionEndpoint(t *testing.T) {
 				if tc.header != "" {
 					req.Header.Set("X-Example", tc.header)
 				}
+				if tc.cookie != "" {
+					req.Header.Set("Cookie", tc.cookie)
+				}
 				forward, resp := s.handleRequest(req, &goproxy.ProxyCtx{})
 				if mode == policy.DecisionShadow {
 					if resp != nil {
@@ -108,7 +157,9 @@ func TestCredentialsNeverReachDecisionEndpoint(t *testing.T) {
 					defer forward.Body.Close()
 					body, err := io.ReadAll(forward.Body)
 					if err != nil || string(body) != tc.body ||
-						forward.Header.Get("X-Example") != tc.header {
+						forward.Header.Get(
+							"X-Example",
+						) != tc.header || forward.Header.Get("Cookie") != tc.cookie {
 						t.Fatal("original request changed")
 					}
 					return

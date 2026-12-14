@@ -28,6 +28,8 @@ func TestEnforceChromiumNavigation(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
+		w.Header().Add("Set-Cookie", "session=browser-fixture; Secure; HttpOnly; Path=/")
+		w.Header().Add("Set-Cookie", "theme=dark; Secure; Path=/")
 		_, _ = io.WriteString(w, `<!doctype html>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
@@ -48,7 +50,15 @@ window.addEventListener("load", () => {
 		w.Header().Set("Content-Type", "text/css")
 		_, _ = io.WriteString(w, "#status { color: rgb(1, 2, 3); }")
 	})
-	mux.HandleFunc("GET /script.js", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /script.js", func(w http.ResponseWriter, r *http.Request) {
+		session, err := r.Cookie("session")
+		theme, themeErr := r.Cookie("theme")
+		if err != nil || themeErr != nil || session.Value != "browser-fixture" ||
+			theme.Value != "dark" {
+			t.Error("Chromium did not replay the document cookies")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "text/javascript")
 		_, _ = io.WriteString(w, "window.scriptLoaded = true;")
 	})
