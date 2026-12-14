@@ -42,6 +42,8 @@ func TestReviewMetadataValidation(t *testing.T) {
 		{name: "protocol upgrade", header: "Upgrade", value: "websocket", problem: "unsupported_transport"},
 		{name: "bound credential", header: "Cookie", value: "session=fixture-placeholder"},
 		{name: "credential shape", header: "Cookie", value: "session=fixture-placeholder; theme=dark", problem: "unsupported_header"},
+		{name: "cookie outside rule path", path: "/other", header: "Cookie", value: "session=fixture-placeholder", problem: "unsupported_header"},
+		{name: "cookie mismatches binding", header: "Cookie", value: "session=client", problem: "unsupported_header"},
 		{name: "bound custom credential", header: "X-Service-Credential", value: "fixture-placeholder"},
 		{name: "unmanaged custom credential", header: "X-Service-Credential", value: "client-token", problem: "unsupported_header"},
 		{name: "credential outside rule path", path: "/other", header: "X-Service-Credential", value: "fixture-placeholder", problem: "unsupported_header"},
@@ -183,6 +185,7 @@ func TestReviewedRequestMasksManagedHeaders(t *testing.T) {
 	const secret = "fixture-secret"
 	rules, err := compileRules([]Rule{{
 		MatchHosts: []string{"service.example.test"},
+		SetHeader:  map[string]string{"Cookie": "session=managed-cookie"},
 		ReplacePlaceholder: []PlaceholderReplacement{{
 			Placeholder: placeholder, Secret: "api", In: []string{"header"},
 		}, {
@@ -204,7 +207,8 @@ func TestReviewedRequestMasksManagedHeaders(t *testing.T) {
 		compiledRules: rules,
 		reviewer: reviewerFunc(func(_ context.Context, input ReviewInput) (ReviewResult, error) {
 			reviewed = input.Host == "service.example.test" && input.Path == "/resource"
-			if input.Headers.Get("Authorization") != managedCredential ||
+			if input.Headers.Get("Cookie") != managedCredential ||
+				input.Headers.Get("Authorization") != managedCredential ||
 				input.Headers.Get(
 					"Accept",
 				) != managedCredential || input.Headers.Get("Time-Zone") != "Etc/UTC" {
@@ -217,6 +221,7 @@ func TestReviewedRequestMasksManagedHeaders(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, service, nil)
 	req.Header.Set("Time-Zone", "Etc/UTC")
+	req.Header.Set("Cookie", "theme=dark")
 	req.Header.Set("Authorization", "token "+placeholder)
 	req.Header.Set("Accept", "application/"+placeholder)
 	_, resp := server.handleRequest(req, &goproxy.ProxyCtx{Req: req})
@@ -225,6 +230,7 @@ func TestReviewedRequestMasksManagedHeaders(t *testing.T) {
 		t.Fatalf("request refused: %s", resp.Status)
 	}
 	if !reviewed || req.Header.Get("Time-Zone") != "Etc/UTC" ||
+		req.Header.Get("Cookie") != "session=managed-cookie" ||
 		req.Header.Get("Authorization") != "token "+secret ||
 		req.Header.Get("Accept") != "application/"+secret {
 		t.Fatal(

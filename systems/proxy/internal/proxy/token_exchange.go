@@ -166,7 +166,7 @@ func (r compiledRule) managedIdentity(req *http.Request) ([32]byte, bool) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(r.setHeader)) {
 		h := r.setHeader[name]
-		if len(h.secrets) > 0 || requiresCredentialRule(name, nil) {
+		if len(h.secrets) > 0 || credentialHeader(name) {
 			add(name, "set:"+strings.Join(h.aliases, ","))
 		}
 	}

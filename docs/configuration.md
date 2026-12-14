@@ -518,13 +518,25 @@ still apply. The proxy logs the matched rule name as `review_bypass`.
 
 In `enforce` mode the proxy requires the HTTP `Host` to match the reviewed destination and accepts
 GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS. It validates HTTP framing, removes
-connection-local headers, and sends end-to-end headers to Ollama Cloud for review, including custom
-headers. Approved requests preserve the reviewed values. Header values such as `Referer` can contain
-private data. `Authorization`, `Cookie`, recognized API-key headers, and names configured to carry
-proxy credentials require a matching credential rule. Managed header values appear as
-`[managed credential]` in the review input. The proxy injects real credentials after review.
-Unsupported or incomplete metadata returns HTTP 403 with `decision_incomplete` and a reason. In
-`shadow` mode the proxy logs these decisions and uses the existing deterministic forwarding policy.
+connection-local headers, and sends eligible end-to-end headers to Ollama Cloud for review,
+including custom headers. Approved requests preserve the reviewed values. Header values such as
+`Referer` can contain private data. `Authorization`, recognized API-key headers, and names
+configured to carry proxy credentials require a matching credential rule. Managed header values
+appear as `[managed credential]` in the review input. The proxy injects real credentials after
+review. Unsupported or incomplete metadata returns HTTP 403 with `decision_incomplete` and a reason.
+In `shadow` mode the proxy logs these decisions and uses the existing deterministic forwarding
+policy.
+
+Clients can replay ordinary session and preference cookies without a credential rule. The proxy
+checks the original `Cookie` header against the header size limit and configured markers. It checks
+cookie names and values locally for secrets, placeholders and recognizable tokens. In both modes the
+reviewer sees `cookies_withheld` in `partial_review` and assesses the rest of the request. Cookie
+contents stay out of the model input and approval preview. The proxy forwards the original header
+when the request is allowed.
+
+Configuring `set_header` or a placeholder binding for `Cookie` reserves that header across the
+policy. In enforce mode a request carrying it must match the configured host, path and header
+binding. Adding another cookie to a bound placeholder value still fails with `unsupported_header`.
 
 A matched credential rule can supply an entire header through `set_header` or `set_basic_auth`. For
 `proxy.env` and `replace_placeholder`, use an optional `header` binding to match the full header

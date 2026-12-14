@@ -93,6 +93,10 @@ func (b reviewBuilder) buildDecisionInput(
 	if headerProblem != "" {
 		input.Omissions = append(input.Omissions, headerProblem)
 	}
+	if len(headers.Values("Cookie")) > 0 &&
+		!reviewManagedHeader("Cookie", req.Header.Values("Cookie"), rules) {
+		b.guard.reviewCookies(&input)
+	}
 	if len(body) != 0 {
 		input.BodyBytes = len(body)
 		evidence := bodyEvidence{

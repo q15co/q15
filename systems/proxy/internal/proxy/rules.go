@@ -227,7 +227,7 @@ func (r compiledRule) apply(req *http.Request, enforce bool, state *egressReques
 		for _, secret := range header.secrets {
 			state.protect(secret)
 		}
-		if requiresCredentialRule(name, nil) {
+		if credentialHeader(name) {
 			state.protect(header.value)
 			if name == "Authorization" {
 				_, token, _ := strings.Cut(header.value, " ")

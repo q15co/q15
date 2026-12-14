@@ -45,7 +45,7 @@ func TestNixReadBypassKeepsReviewForOtherRequests(t *testing.T) {
 		{name: "write", method: "POST", url: base + info},
 		{name: "body", method: "GET", url: base + info, body: "notes"},
 		{name: "authorization", method: "GET", url: base + info, key: "Authorization", value: "Bearer example", unsupported: true},
-		{name: "cookie", method: "GET", url: base + info, key: "Cookie", value: "session=example", unsupported: true},
+		{name: "cookie", method: "GET", url: base + info, key: "Cookie", value: "session=example"},
 		{name: "custom header", method: "GET", url: base + info, key: "X-Extra", value: "notes"},
 		{name: "destination deny", method: "GET", url: base + info, deny: true},
 	} {

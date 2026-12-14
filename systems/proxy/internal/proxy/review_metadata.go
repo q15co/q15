@@ -109,13 +109,21 @@ func reviewManagedHeader(name string, values []string, rules []compiledRule) boo
 	return false
 }
 
-func requiresCredentialRule(name string, rules []compiledRule) bool {
+func credentialHeader(name string) bool {
 	switch name {
 	case "Authorization", "Cookie", "Api-Key", "X-Api-Key", "X-Auth-Token":
 		return true
 	}
+	return false
+}
+
+func requiresCredentialRule(name string, rules []compiledRule) bool {
+	// A browser can supply cookies unless policy reserves the header for a credential.
+	if name != "Cookie" && credentialHeader(name) {
+		return true
+	}
 	for _, rule := range rules {
-		if len(rule.setHeader[name].secrets) != 0 {
+		if h, set := rule.setHeader[name]; set && (len(h.secrets) != 0 || credentialHeader(name)) {
 			return true
 		}
 		for _, replacement := range rule.replacePlaceholder {

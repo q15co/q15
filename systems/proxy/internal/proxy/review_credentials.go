@@ -92,7 +92,7 @@ func reviewSecrets(values map[string]string, rules []compiledRule) [][]byte {
 			for _, secret := range h.secrets {
 				add(secret)
 			}
-			if requiresCredentialRule(name, nil) {
+			if credentialHeader(name) {
 				add(h.value)
 				if name == "Authorization" {
 					_, token, _ := strings.Cut(h.value, " ")
@@ -137,6 +137,28 @@ func (g credentialGuard) sensitive(data []byte) bool {
 			return false
 		}
 		data = decoded
+	}
+}
+
+func (g credentialGuard) reviewCookies(input *ReviewInput) {
+	lines := input.Headers.Values("Cookie")
+	input.Headers.Del("Cookie")
+	input.Partial = append(input.Partial, "cookies_withheld")
+	for _, line := range lines {
+		// Chromium replays values such as unescaped JSON that http.ParseCookie rejects.
+		// Inspect each pair without rewriting the original header.
+		for pair := range strings.SplitSeq(line, ";") {
+			name, value, ok := strings.Cut(strings.TrimSpace(pair), "=")
+			if !ok || name == "" {
+				input.Omissions = append(input.Omissions, "invalid_cookie")
+				return
+			}
+			if g.sensitive([]byte(name)) || g.sensitive([]byte(value)) ||
+				secret.Assignment(name, value) {
+				input.localCredential = true
+				return
+			}
+		}
 	}
 }
 
