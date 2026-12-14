@@ -185,7 +185,7 @@ func (r *filteredRegistry) Run(ctx context.Context, call ToolCall) (ToolResult, 
 		return ToolResult{}, fmt.Errorf(
 			"unsupported tool: %s (not allowed in this session; allowed: %s)",
 			name,
-			describeAllowedTools(r.allowed),
+			describeAllowedTools(r),
 		)
 	}
 	return r.base.Run(ctx, call)
@@ -199,14 +199,41 @@ func (r *filteredRegistry) Run(ctx context.Context, call ToolCall) (ToolResult, 
 // computed allowlist was invisible. Naming the allowlist here puts the value
 // that decides the rejection into the tool result the model and the operator
 // already see.
-func describeAllowedTools(allowed map[string]struct{}) string {
-	if len(allowed) == 0 {
+//
+// Only names the base runtime actually registered are callable. The requested
+// allowlist (allowed) can contain names no tool provides, so #440's message
+// advertised them as "allowed" when they were not (#439). The three real states
+// are therefore rendered separately: allowed and registered (callable), allowed
+// but unregistered (requested yet unavailable), and none (no callable tools).
+func describeAllowedTools(r *filteredRegistry) string {
+	if len(r.allowed) == 0 {
 		return "none"
 	}
-	names := make([]string, 0, len(allowed))
-	for name := range allowed {
-		names = append(names, name)
+	// r.definitions is the allowlist intersected with the base registry, so its
+	// names are exactly the callable tools.
+	registered := make(map[string]struct{}, len(r.definitions))
+	for _, def := range r.definitions {
+		registered[strings.TrimSpace(def.Name)] = struct{}{}
 	}
-	sort.Strings(names)
-	return strings.Join(names, ", ")
+	var callable, unregistered []string
+	for name := range r.allowed {
+		if _, ok := registered[name]; ok {
+			callable = append(callable, name)
+		} else {
+			unregistered = append(unregistered, name)
+		}
+	}
+	sort.Strings(callable)
+	sort.Strings(unregistered)
+	callableList := "none"
+	if len(callable) > 0 {
+		callableList = strings.Join(callable, ", ")
+	}
+	if len(unregistered) == 0 {
+		return callableList
+	}
+	return fmt.Sprintf(
+		"%s; requested but not registered: %s",
+		callableList, strings.Join(unregistered, ", "),
+	)
 }
