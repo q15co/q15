@@ -1,20 +1,17 @@
 package stack
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 
 	"github.com/q15co/q15/libs/proxy-contract/policy"
 	"go.yaml.in/yaml/v3"
 )
 
-const githubAPIRule = "github-api"
-
-// ProxyPolicy renders the profile as the proxy's policy.
-//
-// The policy is the proxy's half of what a stack is: which secrets may be
-// substituted, where they may be substituted, and which hosts are reached
-// directly. Rendering it from the same profile as the units is what keeps the
-// two in step so bypass entries use the stack's container names.
+// ProxyPolicy provides the stack's bypass list without granting any credentials.
 func (p Profile) ProxyPolicy() (policy.Config, error) {
 	if err := validateResourceName(p.ResourceName()); err != nil {
 		return policy.Config{}, err
@@ -32,18 +29,6 @@ func (p Profile) ProxyPolicy() (policy.Config, error) {
 				p.resource("exec"),
 			},
 			SetLowercaseProxyEnv: true,
-			Secrets:              []string{githubTokenFile},
-			Rules: []policy.ProxyRule{
-				{Name: githubAPIRule, MatchHosts: []string{"api.github.com"}},
-			},
-			Env: []policy.ProxyEnv{
-				{
-					Name:   "GH_TOKEN",
-					Secret: githubTokenFile,
-					Rules:  []string{githubAPIRule},
-					In:     []string{"header"},
-				},
-			},
 		},
 	}
 
@@ -53,14 +38,51 @@ func (p Profile) ProxyPolicy() (policy.Config, error) {
 	return cfg, nil
 }
 
-// ProxyPolicyYAML renders the validated policy as the YAML a stack consumes,
-// the counterpart of AgentConfigYAML. Validation happens here rather than at the
-// proxy's loader, so a mistake is a refused render and not a stack that starts
-// and then exits.
+// ProxyPolicyYAML renders a starter policy for the operator to customize.
 func (p Profile) ProxyPolicyYAML() ([]byte, error) {
 	cfg, err := p.ProxyPolicy()
 	if err != nil {
 		return nil, err
 	}
 	return yaml.Marshal(cfg)
+}
+
+// proxySecrets reads only the policy. Podman supplies the values at startup.
+func (p Profile) proxySecrets() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(p.StateDir, proxyPolicyFile))
+	if errors.Is(err, os.ErrNotExist) {
+		// The starter policy has no credentials.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := policy.Decode(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	aliases, err := cfg.Proxy.NormalizedSecrets()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Egress.Decision != nil && !slices.Contains(aliases, "ollama_api_key") {
+		aliases = append(aliases, "ollama_api_key")
+	}
+
+	// The proxy reads NAME before NAME_FILE. A mount path must never be
+	// interpreted as another alias's credential.
+	used := make(map[string]string)
+	for _, alias := range aliases {
+		name := policy.SecretEnvName(alias)
+		for _, key := range []string{name, name + "_FILE"} {
+			if prev, ok := used[key]; ok {
+				return nil, fmt.Errorf("secret aliases %q and %q both use %s", prev, alias, key)
+			}
+			used[key] = alias
+		}
+	}
+	return aliases, nil
 }

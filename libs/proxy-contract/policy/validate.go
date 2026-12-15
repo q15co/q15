@@ -83,9 +83,6 @@ func validateProxy(proxy Proxy) error {
 	if err != nil {
 		return fmt.Errorf("secrets: %w", err)
 	}
-	if len(secretAliases) == 0 {
-		return errors.New("secrets must contain at least one alias")
-	}
 	declared := make(map[string]struct{}, len(secretAliases))
 	for _, alias := range secretAliases {
 		declared[alias] = struct{}{}

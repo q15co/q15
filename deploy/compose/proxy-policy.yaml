@@ -17,6 +17,7 @@ proxy:
     - name: github-api
       match_hosts:
         - api.github.com
+        - uploads.github.com
   env:
     - name: GH_TOKEN
       secret: github_token

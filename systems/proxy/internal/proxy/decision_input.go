@@ -43,8 +43,9 @@ type ReviewInput struct {
 }
 
 type reviewBuilder struct {
-	scanner bodyScanner
-	guard   credentialGuard
+	scanner  bodyScanner
+	guard    credentialGuard
+	redirect bool
 }
 
 func (b reviewBuilder) buildDecisionInput(
@@ -78,6 +79,13 @@ func (b reviewBuilder) buildDecisionInput(
 		input.Omissions = append(input.Omissions, "malformed_query")
 	} else {
 		input.Query = query
+		if b.redirect {
+			for name := range query {
+				if signedQueryField(name) {
+					query.Set(name, managedCredential)
+				}
+			}
+		}
 	}
 	if contentType := req.Header.Get("Content-Type"); contentType != "" {
 		if len(contentType) > maxDecisionContentTypeBytes {

@@ -34,10 +34,11 @@ type tokenVault struct {
 }
 
 type tokenSession struct {
-	vault   *tokenVault
-	trace   string
-	updates chan<- *proxypb.Refusal
-	entries map[[32]byte]*storedToken
+	vault     *tokenVault
+	trace     string
+	updates   chan<- *proxypb.Refusal
+	entries   map[[32]byte]*storedToken
+	redirects map[[32]byte]time.Time
 }
 
 type tokenBinding struct {
@@ -89,6 +90,7 @@ func (v *tokenVault) remove(s *tokenSession) {
 		entry.timer.Stop()
 	}
 	s.entries = nil
+	s.redirects = nil
 }
 
 func (v *tokenVault) close() {

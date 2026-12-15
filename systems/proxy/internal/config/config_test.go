@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+func TestLoadRuntimeWithoutCredentials(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proxy.yaml")
+	if err := os.WriteFile(path, []byte("egress: {}\nproxy: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := LoadRuntime(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runtime.SecretValues) != 0 || len(runtime.EnvValues) != 0 || len(runtime.Rules) != 0 {
+		t.Fatal("proxy added credentials or rules to an empty policy")
+	}
+}
+
 func TestLoadRuntimeResolvesProxyEnvAndPolicyRevision(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "ghp_test_123")
 

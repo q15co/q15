@@ -39,7 +39,7 @@ func ResolveRuntime(cfg Config) (Runtime, error) {
 	}
 	secretValues := make(map[string]string, len(secretAliases))
 	for _, alias := range secretAliases {
-		envName := proxySecretEnvName(alias)
+		envName := policy.SecretEnvName(alias)
 		value, err := resolveSecretEnvValue(envName)
 		if err != nil {
 			return Runtime{}, fmt.Errorf(`proxy secret %q requires %w`, alias, err)
@@ -139,13 +139,6 @@ func resolveProxyRuleRuntime(
 	}
 
 	return rules, envValues, nil
-}
-
-// proxySecretEnvName is the environment variable a secret alias is read from:
-// the proxy's own convention, uppercased, with dashes read as underscores.
-func proxySecretEnvName(alias string) string {
-	alias = strings.ReplaceAll(alias, "-", "_")
-	return strings.ToUpper(alias)
 }
 
 // stableProxyPlaceholder derives the placeholder a mapping substitutes. It is a

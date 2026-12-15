@@ -317,6 +317,9 @@ func (s *Server) handleRequest(
 				input.Omissions = []string{problem}
 			} else {
 				builder := reviewBuilder{scanner: s.bodyScanner, guard: credentialGuard{known: s.reviewSecrets}}
+				if len(body) == 0 && req.URL.RawQuery != "" && s.enforcesReview() {
+					builder.redirect = s.tokens.session(state.trace).matchesRedirect(req, target)
+				}
 				if exchange != nil {
 					builder.guard.alias = exchange.alias
 				}
@@ -386,6 +389,21 @@ func (s *Server) handleResponse(resp *http.Response, ctx *goproxy.ProxyCtx) *htt
 		resp.Header.Del(key)
 	}
 	state, _ := ctx.UserData.(*egressRequest)
+	if state != nil && state.tunneled &&
+		(resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified) {
+		// goproxy otherwise writes a chunk terminator after the headers,
+		// which clients interpret as the start of the next response.
+		resp.TransferEncoding = nil
+		if resp.Header.Get("Content-Length") == "" {
+			resp.Header.Set("Content-Length", "0")
+		}
+	}
+	if state != nil && state.trace != "" && s.enforcesReview() {
+		guard := credentialGuard{known: s.reviewSecrets}
+		if location := guard.downloadRedirect(ctx.Req, resp); location != nil {
+			s.tokens.session(state.trace).rememberRedirect(location)
+		}
+	}
 	if state == nil || !state.refused {
 		resp.Header.Del(refusalHeader)
 	}
