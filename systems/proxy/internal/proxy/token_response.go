@@ -38,8 +38,15 @@ func (x *tokenExchange) rewriteResponse(req *http.Request, resp *http.Response) 
 		return reject("token_in_status")
 	}
 	for name, values := range resp.Header {
+		if x.guard.containsKnown([]byte(name)) || containsCompactToken([]byte(name)) {
+			return reject("token_in_header")
+		}
 		for _, value := range values {
-			if containsCompactToken([]byte(value)) || containsCompactToken([]byte(name)) {
+			if x.guard.containsKnown([]byte(value)) {
+				return reject("token_in_header")
+			}
+			if containsCompactToken([]byte(value)) &&
+				(name != "Location" || x.guard.downloadRedirect(req, resp) == nil) {
 				return reject("token_in_header")
 			}
 		}

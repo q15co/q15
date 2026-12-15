@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/q15co/q15/libs/proxy-contract/policy"
 )
 
 // Unit is one rendered Quadlet file and its contents.
@@ -94,6 +96,18 @@ func (p Profile) Units() ([]Unit, error) {
 	containers := p.containers()
 	units := make([]Unit, 0, len(containers)+len(bridgeNetworks))
 	for _, c := range containers {
+		if c.service == "proxy" {
+			aliases, err := p.proxySecrets()
+			if err != nil {
+				return nil, fmt.Errorf("stack: %s: %w", proxyPolicyFile, err)
+			}
+			c.secrets = aliases
+			for _, alias := range aliases {
+				c.environment = append(c.environment, [2]string{
+					policy.SecretEnvName(alias) + "_FILE", secretsDirTarget + "/" + alias,
+				})
+			}
+		}
 		units = append(units, Unit{
 			Name:     p.unitName(c.service),
 			Contents: p.renderContainer(c),
@@ -174,14 +188,6 @@ func (p Profile) hostPath(path, target string) mount {
 // external source is a server somebody else runs, and a stack that rendered one
 // anyway would start a container nothing talks to.
 func (p Profile) containers() []container {
-	proxySecrets := []string{githubTokenFile}
-	proxyEnvironment := [][2]string{{"GITHUB_TOKEN_FILE", secretsDirTarget + "/" + githubTokenFile}}
-	for _, pointer := range p.credentialPointers() {
-		if pointer[0] == "OLLAMA_API_KEY_FILE" {
-			proxyEnvironment = append(proxyEnvironment, pointer)
-			proxySecrets = append(proxySecrets, secretFileName("OLLAMA_API_KEY"))
-		}
-	}
 	containers := []container{
 		{service: "postgres", description: "q15 conversation database", image: PostgresImage,
 			networks: []serviceNetwork{backendNetwork},
@@ -208,15 +214,13 @@ func (p Profile) containers() []container {
 				command:  "bash -ec ': >/dev/tcp/127.0.0.1/50052; : >/dev/tcp/127.0.0.1/18080'",
 				interval: "10s", retries: 5, startPeriod: "10s",
 			},
-			environment: proxyEnvironment,
 			volumes: []mount{
 				p.volume("proxy_state", "/var/lib/q15/proxy"),
 				p.volume("egress_approval", "/run/q15-egress"),
 			},
 			hostMounts: []mount{
-				p.hostPath("proxy-policy.yaml", proxyPolicyTarget).readOnlyMount(),
+				p.hostPath(proxyPolicyFile, proxyPolicyTarget).readOnlyMount(),
 			},
-			secrets: proxySecrets,
 		},
 		{
 			service:      "exec",

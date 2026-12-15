@@ -641,6 +641,45 @@ func TestStart_AppliesSetBasicAuthOverHTTPS(t *testing.T) {
 	}
 }
 
+func TestHTTPSBodylessResponsesHaveNoChunkTerminator(t *testing.T) {
+	upstream := httptest.NewTLSServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusNotModified)
+		}),
+	)
+	t.Cleanup(upstream.Close)
+	roots := upstream.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	s, err := start(t.Context(), Config{StateDir: t.TempDir()}, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newMITMProxyClient(t, s)
+	t.Cleanup(client.CloseIdleConnections)
+	for method, status := range map[string]int{http.MethodDelete: 204, http.MethodGet: 304} {
+		req, err := http.NewRequestWithContext(t.Context(), method, upstream.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != status || len(resp.TransferEncoding) != 0 {
+			t.Errorf(
+				"%s returned %d with transfer encoding %v",
+				method,
+				resp.StatusCode,
+				resp.TransferEncoding,
+			)
+		}
+	}
+}
+
 func basicAuthHeader(username string, password string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(username+":"+password))
 }

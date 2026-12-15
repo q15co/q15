@@ -39,94 +39,112 @@ func TestProxyPolicyYAMLNamesTheStacksOwnServices(t *testing.T) {
 	if !slices.Equal(cfg.Proxy.NoProxy, wantNoProxy) {
 		t.Fatalf("no_proxy = %v, want %v", cfg.Proxy.NoProxy, wantNoProxy)
 	}
-	if got := cfg.Proxy.Secrets; !slices.Equal(got, []string{githubTokenFile}) {
-		t.Fatalf("secrets = %v, want [%s]", got, githubTokenFile)
+	if len(cfg.Proxy.Secrets) != 0 || len(cfg.Proxy.Rules) != 0 || len(cfg.Proxy.Env) != 0 {
+		t.Fatalf("starter policy grants credentials or sets rules: %#v", cfg.Proxy)
 	}
-	if len(cfg.Proxy.Rules) != 1 || cfg.Proxy.Rules[0].Name != githubAPIRule {
-		t.Fatalf("rules = %#v, want one %q rule", cfg.Proxy.Rules, githubAPIRule)
-	}
-	if len(cfg.Proxy.Env) != 1 || cfg.Proxy.Env[0].Name != "GH_TOKEN" {
-		t.Fatalf("env = %#v, want one GH_TOKEN mapping", cfg.Proxy.Env)
-	}
-	if got := cfg.Proxy.Env[0].Secret; got != githubTokenFile {
-		t.Fatalf("env secret = %q, want %q", got, githubTokenFile)
+	if !cfg.Proxy.SetLowercaseProxyEnv {
+		t.Fatal("starter policy must also prepare lowercase proxy variables")
 	}
 }
 
-// The checked-in Compose policy is what the proxy runs today, and it is the
-// shape a rendered policy has to replace rather than sit beside. Comparing the
-// decoded documents rather than their bytes keeps the test about the policy and
-// not about YAML formatting.
-func TestProxyPolicyMatchesTheShippedComposePolicy(t *testing.T) {
+func TestComposeExamplePolicy(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "deploy", "compose", "proxy-policy.yaml")
-	shipped, err := os.ReadFile(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
+		t.Fatal(err)
 	}
-
-	want, err := policy.Decode(shipped)
+	cfg, err := policy.Decode(data)
 	if err != nil {
-		t.Fatalf("decode %s: %v", path, err)
+		t.Fatal(err)
 	}
-	if err := want.Validate(); err != nil {
-		t.Fatalf("validate %s: %v", path, err)
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
 	}
-	if got := want.Egress.MarkersFile; got != "/etc/q15/proxy/markers.txt" {
+	if got := cfg.Egress.MarkersFile; got != "/etc/q15/proxy/markers.txt" {
 		t.Fatalf("Compose policy markers_file = %q, want /etc/q15/proxy/markers.txt", got)
 	}
+}
 
-	profile := DefaultProfile("1.2.3", "/state")
-	got, err := profile.ProxyPolicy()
-	if err != nil {
-		t.Fatalf("ProxyPolicy() error = %v", err)
+func writeProxyPolicy(t *testing.T, profile Profile, data string) {
+	t.Helper()
+	path := filepath.Join(profile.StateDir, proxyPolicyFile)
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if got.SchemaVersion != want.SchemaVersion || len(got.Egress.Deny) != len(want.Egress.Deny) ||
-		len(got.Egress.Tunnel) != len(want.Egress.Tunnel) ||
-		!slices.Equal(got.Egress.AllowReads, want.Egress.AllowReads) {
-		t.Fatalf("rendered egress = %#v, shipped egress = %#v", got.Egress, want.Egress)
+}
+
+func TestProxyMountsOnlySecretsFromItsPolicy(t *testing.T) {
+	profile := testProfile()
+	profile.StateDir = t.TempDir()
+	writeProxyPolicy(t, profile, `
+egress: {}
+proxy:
+  secrets: [Example-Key, other_token, example-key]
+  rules:
+    - name: example
+      match_hosts: [api.example.test]
+  env:
+    - name: CLIENT_TOKEN
+      secret: example-key
+      rules: [example]
+`)
+	units := rendered(t, profile)
+	proxy := units["q15-proxy.container"]
+	want := []string{
+		"example-key,type=mount,uid=0,gid=0,mode=0400",
+		"other_token,type=mount,uid=0,gid=0,mode=0400",
+	}
+	if !slices.Equal(proxy["Secret"], want) {
+		t.Fatalf("proxy secrets = %v, want %v", proxy["Secret"], want)
+	}
+	if got := environment(t, proxy, "EXAMPLE_KEY_FILE"); got != "/run/secrets/example-key" {
+		t.Fatalf("EXAMPLE_KEY_FILE = %q", got)
+	}
+	if got := environment(t, proxy, "OTHER_TOKEN_FILE"); got != "/run/secrets/other_token" {
+		t.Fatalf("OTHER_TOKEN_FILE = %q", got)
+	}
+	if hasEnvironment(proxy, "CLIENT_TOKEN") || len(units["q15-exec.container"]["Secret"]) > 0 {
+		t.Fatal("proxy secrets must stay separate from the command environment")
 	}
 
-	if len(got.Proxy.Rules) != len(want.Proxy.Rules) ||
-		got.Proxy.Rules[0].Name != want.Proxy.Rules[0].Name {
-		t.Fatalf("rendered rules = %#v, shipped rules = %#v", got.Proxy.Rules, want.Proxy.Rules)
+	writeProxyPolicy(t, profile, "egress: {}\nproxy: {}\n")
+	proxy = rendered(t, profile)["q15-proxy.container"]
+	if len(proxy["Secret"]) > 0 || len(proxy["Environment"]) > 0 {
+		t.Fatalf("removed credentials remain on the proxy: %v", proxy)
 	}
-	if !slices.Equal(got.Proxy.NoProxy, want.Proxy.NoProxy) {
-		t.Fatalf(
-			"rendered no_proxy = %v, shipped no_proxy = %v",
-			got.Proxy.NoProxy,
-			want.Proxy.NoProxy,
-		)
+}
+
+func TestProxyDecisionMountsItsKeyOnce(t *testing.T) {
+	profile := testProfile()
+	profile.StateDir = t.TempDir()
+	for _, aliases := range []string{"[]", "[ollama_api_key]"} {
+		writeProxyPolicy(t, profile, `
+egress:
+  decision: {model: clef, mode: enforce}
+proxy:
+  secrets: `+aliases)
+		proxy := rendered(t, profile)["q15-proxy.container"]
+		if got := single(t, proxy, "Secret"); got != "ollama_api_key,type=mount,uid=0,gid=0,mode=0400" {
+			t.Fatalf("decision secret = %q", got)
+		}
+		if got := environment(t, proxy, "OLLAMA_API_KEY_FILE"); got != "/run/secrets/ollama_api_key" {
+			t.Fatalf("decision key path = %q", got)
+		}
 	}
-	if !slices.Equal(got.Proxy.Secrets, want.Proxy.Secrets) {
-		t.Fatalf(
-			"rendered secrets = %v, shipped secrets = %v",
-			got.Proxy.Secrets,
-			want.Proxy.Secrets,
-		)
-	}
-	if got.Proxy.SetLowercaseProxyEnv != want.Proxy.SetLowercaseProxyEnv {
-		t.Fatalf(
-			"rendered set_lowercase_proxy_env = %v, shipped = %v",
-			got.Proxy.SetLowercaseProxyEnv,
-			want.Proxy.SetLowercaseProxyEnv,
-		)
-	}
-	if len(got.Proxy.Env) != len(want.Proxy.Env) {
-		t.Fatalf("rendered env = %#v, shipped env = %#v", got.Proxy.Env, want.Proxy.Env)
-	}
-	for i := range got.Proxy.Env {
-		gotHeader, wantHeader := got.Proxy.Env[i].Header, want.Proxy.Env[i].Header
-		if got.Proxy.Env[i].Name != want.Proxy.Env[i].Name ||
-			got.Proxy.Env[i].Secret != want.Proxy.Env[i].Secret ||
-			!slices.Equal(got.Proxy.Env[i].Rules, want.Proxy.Env[i].Rules) ||
-			!slices.Equal(got.Proxy.Env[i].In, want.Proxy.Env[i].In) ||
-			gotHeader != nil || wantHeader != nil {
-			t.Fatalf(
-				"rendered env[%d] = %#v, shipped = %#v",
-				i,
-				got.Proxy.Env[i],
-				want.Proxy.Env[i],
-			)
+}
+
+func TestUnitsRefuseInvalidProxyPolicy(t *testing.T) {
+	profile := testProfile()
+	profile.StateDir = t.TempDir()
+	for _, proxy := range []string{
+		"unknown: true",
+		"secrets: [../invalid]",
+		"secrets: [example-key, example_key]",
+		"secrets: [example_file, example]",
+	} {
+		writeProxyPolicy(t, profile, "egress: {}\nproxy:\n  "+proxy)
+		if _, err := profile.Units(); err == nil {
+			t.Fatalf("accepted invalid proxy settings: %s", proxy)
 		}
 	}
 }

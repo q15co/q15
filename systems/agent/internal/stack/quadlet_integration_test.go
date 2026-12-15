@@ -98,6 +98,22 @@ func TestQuadletGenerator(t *testing.T) {
 	}
 }
 
+func TestQuadletGeneratorProxySecrets(t *testing.T) {
+	profile := testProfile()
+	profile.StateDir = t.TempDir()
+	writeProxyPolicy(t, profile, "egress: {}\nproxy: {secrets: [example-key]}\n")
+	units := generateQuadletServices(t, profile)
+	start := single(t, units["q15-proxy.service"], "ExecStart")
+	if got := commandOptions(start, "--secret"); !slices.Equal(got, []string{
+		"example-key,type=mount,uid=0,gid=0,mode=0400",
+	}) {
+		t.Fatalf("proxy secret mounts = %v", got)
+	}
+	if !strings.Contains(start, "EXAMPLE_KEY_FILE=/run/secrets/example-key") {
+		t.Fatalf("missing proxy secret path in %s", start)
+	}
+}
+
 func generateQuadletServices(t *testing.T, profile Profile) map[string]map[string][]string {
 	t.Helper()
 	generator := os.Getenv("Q15_TEST_QUADLET_GENERATOR")

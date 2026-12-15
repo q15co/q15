@@ -389,14 +389,23 @@ The proxy inspects other CONNECT traffic as HTTP over TLS. Raw tunnels are trust
 request scanning. Destination policy refusals return `403` with
 `X-Q15-Proxy-Error: destination_denied` and identify the matching rule.
 
-The shipped Compose policy sets `egress.markers_file` to `/etc/q15/proxy/markers.txt`. Compose
+The example Compose policy sets `egress.markers_file` to `/etc/q15/proxy/markers.txt`. Compose
 mounts the comment-only `deploy/compose/markers.txt` there, read-only and only in `q15-proxy`.
 
-Quadlet operators save the output of `q15 proxy-policy` to `StateDir/proxy-policy.yaml`. This
-starter policy leaves `egress.markers_file` unset. To opt in to marker matching, place a marker file
-in the stack's state directory and set `egress.markers_file` to `/etc/q15/proxy/markers.txt` in that
-policy. Add this drop-in at `<stack>-proxy.container.d/10-markers.conf` in your Quadlet directory,
-using the actual absolute host path to the marker file.
+For a new Quadlet stack, save the output of `q15 proxy-policy` to `StateDir/proxy-policy.yaml`. The
+starter policy sets the stack's proxy bypass list and declares no credentials or request rules. Add
+the secrets, rules and environment mappings you need to that file.
+
+The Quadlet renderer reads that YAML and mounts each `proxy.secrets` alias as a private Podman
+secret in the proxy. Use lowercase Podman secret names. For example, `example-key` sets
+`EXAMPLE_KEY_FILE=/run/secrets/example-key`. Provision the named secrets before starting the proxy.
+`q15 up` starts installed units. If you manage the units yourself, keep their `Secret=` and
+`Environment=` entries in sync with the aliases and reload the systemd user manager after edits.
+
+The starter policy leaves `egress.markers_file` unset. To opt in to marker matching, place a marker
+file in the stack's state directory and set `egress.markers_file` to `/etc/q15/proxy/markers.txt` in
+that policy. Add this drop-in at `<stack>-proxy.container.d/10-markers.conf` in your Quadlet
+directory, using the actual absolute host path to the marker file.
 
 ```ini
 [Container]
@@ -495,12 +504,13 @@ egress:
     mode: shadow
 ```
 
-The proxy needs `OLLAMA_API_KEY` or `OLLAMA_API_KEY_FILE`. Compose and Quadlet profiles with an
-Ollama Cloud credential reuse the agent's `ollama_api_key` secret. An absent `egress.decision`
-leaves review disabled. Both modes send eligible, sanitized evidence and image previews directly to
-Ollama Cloud. Enable review only for traffic authorized to share that information with Ollama.
-Marker scan failures, incomplete inputs, trailers and protocol upgrades skip the model call. CONNECT
-handshakes and explicit raw tunnels keep their existing destination policy.
+Review requires `OLLAMA_API_KEY` or `OLLAMA_API_KEY_FILE` in the proxy. The Quadlet renderer mounts
+`ollama_api_key` for review when `egress.decision` is set. This does not grant commands access to
+that key. An absent `egress.decision` leaves review disabled. Both modes send eligible, sanitized
+evidence and image previews directly to Ollama Cloud. Enable review only for traffic authorized to
+share that information with Ollama. Marker scan failures, incomplete inputs, trailers and protocol
+upgrades skip the model call. CONNECT handshakes and explicit raw tunnels keep their existing
+destination policy.
 
 The reviewer asks four questions and applies the Clef calibration cutoffs for sensitive disclosure
 (0.4781), credential exposure (0.5703), hateful content (0.2286), and concrete reputational risk
@@ -595,7 +605,9 @@ Q15_RUN_OLLAMA_REVIEW=1 \
   go test -C systems/proxy -v -count=1 ./internal/proxy -run '^TestOllamaEgressEvaluation$'
 ```
 
-Example:
+### GitHub CLI example
+
+The example in `deploy/compose/proxy-policy.yaml` configures access for `gh`.
 
 ```yaml
 schema_version: 3
@@ -617,6 +629,7 @@ proxy:
     - name: github-api
       match_hosts:
         - api.github.com
+        - uploads.github.com
   env:
     - name: GH_TOKEN
       secret: github_token
@@ -626,7 +639,19 @@ proxy:
         - header
 ```
 
-Proxy secret aliases resolve from either the uppercased alias env var or its `_FILE` companion.
+This example gives `gh` a `GH_TOKEN` placeholder for GitHub REST, GraphQL and release uploads. If
+your GitHub rule already covers `api.github.com`, add `uploads.github.com` for asset uploads.
+Compose mounts `deploy/compose/secrets/github_token` in the proxy. The token must have the
+repository permissions needed by the command. Git over HTTPS uses separate authentication. For a
+private repository, scope a `set_basic_auth` rule on `github.com` to the repository's
+`/OWNER/REPO.git/` path with username `x-access-token` and secret `github_token`.
+
+In enforce mode, signed HTTPS download redirects pass through with the original `Location`. Treat
+these URLs as sensitive. The proxy remembers a digest of up to 256 redirects per exec command for
+one minute. For a bodyless GET or HEAD to the same HTTPS destination, escaped path and exact query,
+it masks the upstream signature and token fields during review. The destination, remaining query
+fields, headers and marker checks still apply. Changed URLs and URLs copied into another command go
+through normal credential checks. The download host needs no GitHub token.
 
 ### Temporary response tokens
 

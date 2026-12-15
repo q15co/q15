@@ -21,6 +21,11 @@ func (p Proxy) NormalizedNoProxy() []string {
 	return normalizeList(p.NoProxy, false)
 }
 
+// SecretEnvName maps a proxy secret alias to its runtime environment variable.
+func SecretEnvName(alias string) string {
+	return strings.ToUpper(strings.ReplaceAll(alias, "-", "_"))
+}
+
 // NormalizedSecrets returns the secret aliases a policy allows, in the order
 // they are declared. An alias is lower-cased and restricted to a-z, 0-9, _
 // and -, so a policy cannot name two secrets that differ only in case.
@@ -96,9 +101,7 @@ func (p Proxy) NormalizedRules() []ProxyRule {
 }
 
 // NormalizedEnv returns the command environment mappings in canonical form.
-// An entry that names no place for its value falls back to the request header,
-// which is where a bearer token belongs and what a policy that says only
-// "GH_TOKEN comes from github_token" means.
+// The default placement for a placeholder is the request header.
 func (p Proxy) NormalizedEnv() []ProxyEnv {
 	if len(p.Env) == 0 {
 		return nil

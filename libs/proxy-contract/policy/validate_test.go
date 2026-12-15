@@ -81,7 +81,14 @@ func TestValidateRefusesANewerSchemaVersion(t *testing.T) {
 	}
 }
 
-func TestValidateRequiresADeclaredSecret(t *testing.T) {
+func TestValidateAllowsAProxyWithoutCredentials(t *testing.T) {
+	cfg := Config{Egress: &Egress{}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate credential-free policy: %v", err)
+	}
+}
+
+func TestValidateRejectsASecretReferenceWithoutDeclarations(t *testing.T) {
 	cfg := validPolicy()
 	cfg.Proxy.Secrets = nil
 
@@ -89,7 +96,7 @@ func TestValidateRequiresADeclaredSecret(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a secrets error")
 	}
-	if !strings.Contains(err.Error(), "secrets must contain at least one alias") {
+	if !strings.Contains(err.Error(), "is not defined in proxy.secrets") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

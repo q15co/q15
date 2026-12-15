@@ -179,12 +179,8 @@ func TestQuadletDoesNotRequireAMarkerFile(t *testing.T) {
 func TestUnitsMountSecretsThroughPodman(t *testing.T) {
 	units := rendered(t, testProfile())
 	proxy := units["q15-proxy.container"]
-	if got := proxy["Secret"]; len(got) != 1 ||
-		got[0] != "github_token,type=mount,uid=0,gid=0,mode=0400" {
-		t.Fatalf("proxy secrets = %v, want its token as a private Podman secret mount", got)
-	}
-	if got := environment(t, proxy, "GITHUB_TOKEN_FILE"); got != "/run/secrets/github_token" {
-		t.Fatalf("GITHUB_TOKEN_FILE = %q, want the Podman secret path", got)
+	if len(proxy["Secret"]) != 0 || len(proxy["Environment"]) != 0 {
+		t.Fatalf("unexpected credentials on the default proxy: %v", proxy)
 	}
 	if got := units["q15-agent.container"]["Secret"]; len(got) != 1 ||
 		got[0] != "q15_postgres_password,type=mount,uid=0,gid=0,mode=0400" {
@@ -519,18 +515,6 @@ func TestAgentPreparesNoCredentialTheProfileDoesNotDeclare(t *testing.T) {
 			t.Fatalf("the agent unit prepares %s, which the profile does not declare", name)
 		}
 	}
-
-	// The proxy is the one exception, and its pointer follows its policy: the stock
-	// policy declares the github_token secret, so the unit is where the proxy finds
-	// it. That is also why the default policy's demand for a token is an issue of
-	// its own rather than something the units can paper over.
-	if got := environment(
-		t,
-		units["q15-proxy.container"],
-		"GITHUB_TOKEN_FILE",
-	); got != "/run/secrets/github_token" {
-		t.Fatalf("proxy GITHUB_TOKEN_FILE = %q, want it under the secrets directory", got)
-	}
 }
 
 // TestHostedProfilePreparesTheCredentialsItNames is the other half of the rule
@@ -578,8 +562,8 @@ func TestHostedProfilePreparesTheCredentialsItNames(t *testing.T) {
 		t.Fatalf("agent secrets = %v, want %v", got, wantSecrets)
 	}
 	proxy := units["q15-proxy.container"]
-	if got := environment(t, proxy, "OLLAMA_API_KEY_FILE"); got != "/run/secrets/ollama_api_key" {
-		t.Fatalf("proxy did not reuse the Ollama credential: %q", got)
+	if hasEnvironment(proxy, "OLLAMA_API_KEY_FILE") || len(proxy["Secret"]) != 0 {
+		t.Fatal("agent provider credentials leaked into the proxy")
 	}
 	if got := volumeMount(t, proxy, "q15_egress_approval"); got != "q15_egress_approval:/run/q15-egress" {
 		t.Fatalf("proxy approval mount = %q", got)

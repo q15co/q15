@@ -108,12 +108,19 @@ func reviewSecrets(values map[string]string, rules []compiledRule) [][]byte {
 	return known
 }
 
+func (g credentialGuard) containsKnown(data []byte) bool {
+	for _, known := range g.known {
+		if bytes.Contains(data, known) {
+			return true
+		}
+	}
+	return false
+}
+
 func (g credentialGuard) sensitive(data []byte) bool {
 	for depth := 0; ; depth++ {
-		for _, known := range g.known {
-			if bytes.Contains(data, known) {
-				return true
-			}
+		if g.containsKnown(data) {
+			return true
 		}
 		// Larger bodies get format checks on the three preview windows
 		// with extra context on both sides. Exact matches still cover all bytes.

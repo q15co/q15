@@ -86,20 +86,11 @@ const (
 	embeddingsURLEnv = "Q15_EMBEDDINGS_BASE_URL"
 	qdrantURLEnv     = "Q15_QDRANT_URL"
 
-	// The paths inside the containers, and the one credential file the shipped
-	// proxy policy names. Podman delivers each declared secret under /run/secrets.
-	//
-	// Only the proxy's token appears here, because the stock policy declares that
-	// secret and the proxy refuses to start without it. A provider key is a
-	// different matter: it belongs in the units when the profile declares a
-	// provider that needs one, and the default profile declares a local ollama,
-	// which needs none. Preparing a credential nothing reads is how an operator
-	// ends up asking why their stack is waiting for somebody else's key.
 	secretsDirTarget  = "/run/secrets"
 	agentConfigTarget = "/etc/q15/agent/config.yaml"
 	authDirTarget     = "/etc/q15/auth"
 	proxyPolicyTarget = "/etc/q15/proxy/policy.yaml"
-	githubTokenFile   = "github_token"
+	proxyPolicyFile   = "proxy-policy.yaml"
 
 	// maxResourceName bounds the name derived from the agent's name. Systemd
 	// unit names are not the constraint; a name that stays readable as a unit, a
